@@ -88,7 +88,7 @@ export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
     }
     setSeasonValue(normSeason);
 
-    if (data.location !== normLoc) {
+    if (data.location !== normLoc || data.year !== autoYear || data.season !== normSeason) {
       onUpdateMetadata(
         normLoc,
         data.date || '',
@@ -299,8 +299,8 @@ export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
 
   return (
     <div className="w-full glass-panel rounded-2xl p-5 sm:p-6 shadow-xl mb-6 space-y-5 border border-white/10">
-      {/* Top Bar: Location, Date, Year, Season, Equipment No & Permit No Controls */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+      {/* Row 1: Location, Year, Season */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         {/* Location Card with Restricted Dropdown (Mandatory) */}
         <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-indigo-500/20">
           <div className="p-2.5 bg-indigo-500/20 text-indigo-300 rounded-lg border border-indigo-500/30 shrink-0">
@@ -311,7 +311,11 @@ export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
               <p className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
                 Location <span className="text-rose-400 font-bold">*</span>
               </p>
-              <span className="text-[10px] text-rose-400/90 font-medium lowercase">(mandatory)</span>
+              {locValue ? (
+                <span className="text-[10px] text-emerald-400 font-medium lowercase">✓ set</span>
+              ) : (
+                <span className="text-[10px] text-rose-400/90 font-medium lowercase">(mandatory)</span>
+              )}
             </div>
             <div className="mt-1">
               <select
@@ -330,8 +334,88 @@ export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
           </div>
         </div>
 
+        {/* Year Card (Mandatory Dropdown) */}
+        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-cyan-500/20">
+          <div className="p-2.5 bg-cyan-500/20 text-cyan-300 rounded-lg border border-cyan-500/30 shrink-0">
+            <CalendarDays className="w-5 h-5 stroke-[2]" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                Year <span className="text-rose-400 font-bold">*</span>
+              </p>
+              {yearValue ? (
+                <span className="text-[10px] text-emerald-400 font-medium lowercase">✓ set</span>
+              ) : (
+                <span className="text-[10px] text-rose-400/90 font-medium lowercase">(mandatory)</span>
+              )}
+            </div>
+            <div className="mt-1">
+              <select
+                value={yearValue}
+                onChange={(e) => handleYearChange(e.target.value)}
+                required
+                className="w-full bg-slate-900/80 border border-cyan-500/40 text-slate-100 font-bold text-sm rounded-lg px-2.5 py-1 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 cursor-pointer shadow-inner"
+              >
+                {!yearValue && <option value="">-- Select Year * --</option>}
+                {yearOptions.map((yr) => (
+                  <option key={yr} value={yr} className="bg-slate-900 text-slate-100">
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Monsoon Season Card (Mandatory) */}
+        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-amber-500/20">
+          <div className="p-2.5 bg-amber-500/20 text-amber-300 rounded-lg border border-amber-500/30 shrink-0">
+            <CloudRain className="w-5 h-5 stroke-[2]" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                Season <span className="text-rose-400 font-bold">*</span>
+              </p>
+              {seasonValue ? (
+                <span className="text-[10px] text-emerald-400 font-medium lowercase">✓ set</span>
+              ) : (
+                <span className="text-[10px] text-rose-400/90 font-medium lowercase">(mandatory)</span>
+              )}
+            </div>
+            <div className="flex items-center space-x-1.5 mt-1">
+              <button
+                type="button"
+                onClick={() => handleSeasonSelect('Pre Monsoon')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all border flex-1 ${
+                  seasonValue === 'Pre Monsoon'
+                    ? 'bg-amber-500/30 text-amber-200 border-amber-400/80 shadow-md shadow-amber-500/20'
+                    : 'bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 hover:text-slate-200'
+                }`}
+              >
+                Pre
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSeasonSelect('Post Monsoon')}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all border flex-1 ${
+                  seasonValue === 'Post Monsoon'
+                    ? 'bg-indigo-500/30 text-indigo-200 border-indigo-400/80 shadow-md shadow-indigo-500/20'
+                    : 'bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 hover:text-slate-200'
+                }`}
+              >
+                Post
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Row 2: Inspection Date, Equipment No, Permit No */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         {/* Date Card */}
-        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-white/10">
+        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-purple-500/20">
           <div className="p-2.5 bg-purple-500/20 text-purple-300 rounded-lg border border-purple-500/30 shrink-0">
             <Calendar className="w-5 h-5 stroke-[2]" />
           </div>
@@ -378,77 +462,8 @@ export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
           </div>
         </div>
 
-        {/* Year Card (Mandatory Dropdown) */}
-        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-cyan-500/20">
-          <div className="p-2.5 bg-cyan-500/20 text-cyan-300 rounded-lg border border-cyan-500/30 shrink-0">
-            <CalendarDays className="w-5 h-5 stroke-[2]" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                Year <span className="text-rose-400 font-bold">*</span>
-              </p>
-              <span className="text-[10px] text-rose-400/90 font-medium lowercase">(mandatory)</span>
-            </div>
-            <div className="mt-1">
-              <select
-                value={yearValue}
-                onChange={(e) => handleYearChange(e.target.value)}
-                required
-                className="w-full bg-slate-900/80 border border-cyan-500/40 text-slate-100 font-bold text-sm rounded-lg px-2.5 py-1 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 cursor-pointer shadow-inner"
-              >
-                {!yearValue && <option value="">-- Select Year * --</option>}
-                {yearOptions.map((yr) => (
-                  <option key={yr} value={yr} className="bg-slate-900 text-slate-100">
-                    {yr}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Monsoon Season Card (Mandatory) */}
-        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-amber-500/20">
-          <div className="p-2.5 bg-amber-500/20 text-amber-300 rounded-lg border border-amber-500/30 shrink-0">
-            <CloudRain className="w-5 h-5 stroke-[2]" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                Season <span className="text-rose-400 font-bold">*</span>
-              </p>
-              <span className="text-[10px] text-rose-400/90 font-medium lowercase">(mandatory)</span>
-            </div>
-            <div className="flex items-center space-x-1.5 mt-1">
-              <button
-                type="button"
-                onClick={() => handleSeasonSelect('Pre Monsoon')}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all border ${
-                  seasonValue === 'Pre Monsoon'
-                    ? 'bg-amber-500/30 text-amber-200 border-amber-400/80 shadow-md shadow-amber-500/20'
-                    : 'bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 hover:text-slate-200'
-                }`}
-              >
-                Pre
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSeasonSelect('Post Monsoon')}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-all border ${
-                  seasonValue === 'Post Monsoon'
-                    ? 'bg-indigo-500/30 text-indigo-200 border-indigo-400/80 shadow-md shadow-indigo-500/20'
-                    : 'bg-white/5 text-slate-400 border-white/10 hover:bg-white/10 hover:text-slate-200'
-                }`}
-              >
-                Post
-              </button>
-            </div>
-          </div>
-        </div>
-
         {/* Equipment No Card (Optional) */}
-        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-white/10">
+        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-blue-500/20">
           <div className="p-2.5 bg-blue-500/20 text-blue-300 rounded-lg border border-blue-500/30 shrink-0">
             <Wrench className="w-5 h-5 stroke-[2]" />
           </div>
@@ -472,7 +487,7 @@ export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
         </div>
 
         {/* Permit No Card (Optional) */}
-        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-white/10">
+        <div className="glass-card rounded-xl p-3.5 flex items-center space-x-3 border border-teal-500/20">
           <div className="p-2.5 bg-teal-500/20 text-teal-300 rounded-lg border border-teal-500/30 shrink-0">
             <FileCheck className="w-5 h-5 stroke-[2]" />
           </div>

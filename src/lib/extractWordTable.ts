@@ -269,6 +269,90 @@ function extractLocationAndDate(docOrBody: any): { location: string | null; date
   return { location, date };
 }
 
+export function parseTextFallbackTableSegments(text: string): WordTableRow[] {
+  const epRegex = /(EP\s*[\-\/]?\s*[\w\d]+)/gi;
+  const matches: { pitNo: string; index: number }[] = [];
+  let m;
+  while ((m = epRegex.exec(text)) !== null) {
+    matches.push({ pitNo: m[1], index: m.index });
+  }
+
+  if (matches.length === 0) return [];
+
+  const table: WordTableRow[] = [];
+
+  for (let i = 0; i < matches.length; i++) {
+    const pitNo = matches[i].pitNo.trim();
+    const start = matches[i].index + matches[i].pitNo.length;
+    const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
+
+    let segment = text.substring(start, end).replace(/[\r\n]+/g, ' ').trim();
+
+    let externalDamages = 'Good';
+    let pitMarkers = 'Available';
+    let continuity = 'OK';
+
+    const contMatch = segment.match(/\s+(Not OK|OK|Good|NA|N\/A)\s*$/i);
+    if (contMatch) {
+      continuity = contMatch[1].toUpperCase().includes('N/A') ? 'NA' : contMatch[1];
+      segment = segment.substring(0, contMatch.index).trim();
+    }
+
+    const markMatch = segment.match(/\s+(Not Available|Available|OK|NA|N\/A)\s*$/i);
+    if (markMatch) {
+      pitMarkers = markMatch[1].toUpperCase().includes('N/A') ? 'NA' : markMatch[1];
+      segment = segment.substring(0, markMatch.index).trim();
+    }
+
+    const damMatch = segment.match(/\s+(Good|Bad|Damaged|OK|NA|N\/A)\s*$/i);
+    if (damMatch) {
+      externalDamages = damMatch[1].toUpperCase().includes('N/A') ? 'NA' : damMatch[1];
+      segment = segment.substring(0, damMatch.index).trim();
+    }
+
+    const tokens = segment.split(/\s+/).filter(Boolean);
+
+    function isValueToken(t: string): boolean {
+      return /^[\d\.]+$|^\-$|^N\/A$|^NA$/i.test(t);
+    }
+
+    function formatValueToken(t: string | undefined): string {
+      if (!t) return '';
+      if (/^\-$|^N\/A$|^NA$/i.test(t)) return '';
+      return t;
+    }
+
+    let epValue = '';
+    let gridValue = '';
+    let descTokens = tokens;
+
+    if (tokens.length >= 2 && isValueToken(tokens[tokens.length - 1]) && isValueToken(tokens[tokens.length - 2])) {
+      gridValue = formatValueToken(tokens[tokens.length - 1]);
+      epValue = formatValueToken(tokens[tokens.length - 2]);
+      descTokens = tokens.slice(0, tokens.length - 2);
+    } else if (tokens.length >= 1 && isValueToken(tokens[tokens.length - 1])) {
+      epValue = formatValueToken(tokens[tokens.length - 1]);
+      gridValue = '';
+      descTokens = tokens.slice(0, tokens.length - 1);
+    }
+
+    const description = descTokens.join(' ').trim();
+
+    table.push({
+      'Earth Pit No.': pitNo,
+      'Description': description,
+      'EP. Value in ohm': epValue,
+      'Grid. Value in ohm': gridValue,
+      'Check for External Damages': externalDamages,
+      'Check for availability of Pit Markers': pitMarkers,
+      'Check continuity of Earthing conductors': continuity,
+      'Remarks': '',
+    });
+  }
+
+  return table;
+}
+
 function extractDocBinaryFallback(buf: ArrayBuffer, fileName: string): WordTableExtractionResult {
   const decoderUtf8 = new TextDecoder('utf-8', { fatal: false });
   const strUtf8 = decoderUtf8.decode(buf).replace(/[^\x20-\x7E\t\r\n]/g, ' ');
@@ -290,22 +374,7 @@ function extractDocBinaryFallback(buf: ArrayBuffer, fileName: string): WordTable
     date = dateMatch[1].trim();
   }
 
-  const table: WordTableRow[] = [];
-  const epRegex = /(EP-[\w\d]+)\s+([^\d]+?)\s+([\d\.]+)\s+([\d\.]+)\s*(Good|Bad|OK|Damaged|NA)?\s*(Available|Not Available|OK|NA)?\s*(OK|Not OK|Good)?/gi;
-
-  let match;
-  while ((match = epRegex.exec(text)) !== null) {
-    table.push({
-      'Earth Pit No.': match[1],
-      'Description': match[2].trim(),
-      'EP. Value in ohm': match[3],
-      'Grid. Value in ohm': match[4],
-      'Check for External Damages': match[5] || 'Good',
-      'Check for availability of Pit Markers': match[6] || 'Available',
-      'Check continuity of Earthing conductors': match[7] || 'OK',
-      'Remarks': '',
-    });
-  }
+  const table = parseTextFallbackTableSegments(text);
 
   return {
     location,
@@ -378,12 +447,10 @@ export async function extractTableWithMetadata(
     try {
       buf = await convertDocBufferToDocxBuffer(buf, sofficeBin);
       format = 'docx';
-    } catch (sofficeErr) {
-      console.warn('soffice conversion notice (using fallback text extractor):', (sofficeErr as Error).message);
+    } catch {
+      // Quietly fallback to direct binary text extraction if LibreOffice / soffice is not installed
       const fallbackResult = extractDocBinaryFallback(buf, (input as File)?.name || 'document.doc');
-      if (fallbackResult.table && fallbackResult.table.length > 0) {
-        return fallbackResult;
-      }
+      return fallbackResult;
     }
   }
 

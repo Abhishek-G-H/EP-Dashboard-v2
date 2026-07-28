@@ -4,7 +4,7 @@ import multer from 'multer';
 import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
-import { extractTableWithMetadata } from './src/lib/extractWordTable';
+import { extractTableWithMetadata, parseTextFallbackTableSegments } from './src/lib/extractWordTable';
 import { optionalAuth, AuthRequest } from './src/middleware/auth.ts';
 
 const upload = multer({
@@ -22,22 +22,7 @@ function parseFallbackTextTable(text: string): { location: string | null; date: 
   const dateMatch = text.match(/Date\s*\(?s?\)?\s*[:\-\=]\s*([^\r\n;]+)/i);
   if (dateMatch) date = dateMatch[1].trim();
 
-  const table: any[] = [];
-  const epRegex = /(EP-\d+)\s+([^\d]+?)\s+([\d\.]+)\s+([\d\.]+)\s*(Good|Bad|OK|Damaged|NA)?\s*(Available|Not Available|OK|NA)?\s*(OK|Not OK|Good)?/gi;
-
-  let match;
-  while ((match = epRegex.exec(text)) !== null) {
-    table.push({
-      'Earth Pit No.': match[1],
-      'Description': match[2].trim(),
-      'EP. Value in ohm': match[3],
-      'Grid. Value in ohm': match[4],
-      'Check for External Damages': match[5] || 'Good',
-      'Check for availability of Pit Markers': match[6] || 'Available',
-      'Check continuity of Earthing conductors': match[7] || 'OK',
-      'Remarks': '',
-    });
-  }
+  const table = parseTextFallbackTableSegments(text);
 
   return { location, date, table };
 }
@@ -79,6 +64,32 @@ async function startServer() {
   });
 
   // Cloud SQL Records Endpoints
+  app.get('/api/records/options', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const { getDistinctYearsAndLocations } = await import('./src/db/inspectionRecords.ts');
+      const options = await getDistinctYearsAndLocations();
+      return res.json({ status: 'success', ...options });
+    } catch (err: any) {
+      console.error('API GET /api/records/options error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to fetch options' });
+    }
+  });
+
+  app.get('/api/records/compare', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const { year, location } = req.query;
+      const { getComparisonRecords } = await import('./src/db/inspectionRecords.ts');
+      const records = await getComparisonRecords(
+        typeof year === 'string' ? year : undefined,
+        typeof location === 'string' ? location : undefined
+      );
+      return res.json({ status: 'success', count: records.length, records });
+    } catch (err: any) {
+      console.error('API GET /api/records/compare error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to fetch comparison records' });
+    }
+  });
+
   app.get('/api/records', optionalAuth, async (req: AuthRequest, res) => {
     try {
       const { year, location, season } = req.query;
@@ -114,6 +125,65 @@ async function startServer() {
     } catch (err: any) {
       console.error('API POST /api/records error:', err);
       return res.status(500).json({ error: err.message || 'Failed to save records to PostgreSQL database' });
+    }
+  });
+
+  app.delete('/api/records', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const { year, location, earthPitNo, season } = req.body;
+      if (!earthPitNo) {
+        return res.status(400).json({ error: 'Missing required parameter: earthPitNo' });
+      }
+
+      console.log(`[DELETE /api/records] Delete requested for table "inspection_records" with primary key fields:`, {
+        tableName: 'inspection_records',
+        primaryKeyColumns: ['year', 'location', 'season', 'earth_pit_no'],
+        year,
+        location,
+        earthPitNo,
+        season,
+      });
+
+      let deletedCount = 0;
+      let deletedRecords: any[] = [];
+
+      try {
+        const { deleteInspectionRecordWithPrisma } = await import('./src/db/prisma.ts');
+        const prismaRes = await deleteInspectionRecordWithPrisma(year, location, earthPitNo, season);
+        deletedCount = prismaRes.count;
+        if (prismaRes.records) {
+          deletedRecords = prismaRes.records;
+        }
+      } catch (prismaErr) {
+        console.warn('[DELETE /api/records] Prisma query failed, using Drizzle fallback:', prismaErr);
+        const { deleteInspectionRecord } = await import('./src/db/inspectionRecords.ts');
+        const result = await deleteInspectionRecord(year, location, earthPitNo, season);
+        deletedCount = result ? result.length : 0;
+        deletedRecords = result || [];
+      }
+
+      if (deletedCount === 0) {
+        // Final fallback: try Drizzle if Prisma returned 0 deleted
+        const { deleteInspectionRecord } = await import('./src/db/inspectionRecords.ts');
+        const fallbackRes = await deleteInspectionRecord(year, location, earthPitNo, season);
+        deletedCount = fallbackRes ? fallbackRes.length : 0;
+        deletedRecords = fallbackRes || [];
+      }
+
+      if (deletedCount === 0) {
+        return res.status(404).json({ error: `No matching record found to delete for Earth Pit "${earthPitNo}".` });
+      }
+
+      return res.json({
+        status: 'success',
+        deletedCount,
+        tableName: 'inspection_records',
+        primaryKeyUsed: { year, location, season, earthPitNo },
+        deleted: deletedRecords,
+      });
+    } catch (err: any) {
+      console.error('API DELETE /api/records error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to delete record from inspection_records' });
     }
   });
 
@@ -288,8 +358,14 @@ ${docContent}`;
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, '0.0.0.0', async () => {
     console.log(`Doc to Excel server running on http://0.0.0.0:${PORT}`);
+    try {
+      const { seedDatabaseIfEmptyOrNull } = await import('./src/db/seed.ts');
+      await seedDatabaseIfEmptyOrNull();
+    } catch (e) {
+      console.error('Initial DB seed attempt failed:', e);
+    }
   });
 }
 

@@ -5,6 +5,8 @@ import { MetadataHeader } from './components/MetadataHeader';
 import { TableEditor } from './components/TableEditor';
 import { ExportModal } from './components/ExportModal';
 import { RawJsonView } from './components/RawJsonView';
+import { DbComparisonView } from './components/DbComparisonView';
+import { DbCrudView } from './components/DbCrudView';
 import { SAMPLE_EARTHING_REPORT } from './lib/sampleData';
 import { WordTableExtractionResult, WordTableRow } from './types';
 import {
@@ -21,6 +23,7 @@ import {
 } from 'lucide-react';
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState<'extractor' | 'db' | 'crud'>('extractor');
   // Start with sample data pre-loaded for instant interactive experience
   const [currentResult, setCurrentResult] = useState<WordTableExtractionResult | null>(
     SAMPLE_EARTHING_REPORT
@@ -58,16 +61,16 @@ export default function App() {
     setCurrentResult({
       ...currentResult,
       sheet: targetSheet.sheet,
-      location: targetSheet.location,
-      date: targetSheet.date,
-      season: targetSheet.season || currentResult.season,
-      year: targetSheet.year || currentResult.year,
-      equipmentNo: targetSheet.equipmentNo || currentResult.equipmentNo,
-      permitNo: targetSheet.permitNo || currentResult.permitNo,
-      workDoneByName: targetSheet.workDoneByName || currentResult.workDoneByName,
-      workDoneByDesignation: targetSheet.workDoneByDesignation || currentResult.workDoneByDesignation,
-      reviewedByName: targetSheet.reviewedByName || currentResult.reviewedByName,
-      reviewedByDesignation: targetSheet.reviewedByDesignation || currentResult.reviewedByDesignation,
+      location: targetSheet.location || '',
+      date: targetSheet.date || '',
+      season: targetSheet.season || '',
+      year: targetSheet.year || '',
+      equipmentNo: targetSheet.equipmentNo || '',
+      permitNo: targetSheet.permitNo || '',
+      workDoneByName: targetSheet.workDoneByName || '',
+      workDoneByDesignation: targetSheet.workDoneByDesignation || '',
+      reviewedByName: targetSheet.reviewedByName || '',
+      reviewedByDesignation: targetSheet.reviewedByDesignation || '',
       table: targetSheet.table,
       activeSheetIndex: sheetIndex,
     });
@@ -87,11 +90,15 @@ export default function App() {
   ) => {
     if (!currentResult) return;
 
+    // Clear any previous error/warning banner when header metadata is updated
+    setDbSaveStatus(null);
+
     let updatedSheets = currentResult.sheets;
-    if (updatedSheets && currentResult.activeSheetIndex !== undefined && updatedSheets[currentResult.activeSheetIndex]) {
+    if (updatedSheets && updatedSheets.length > 0) {
+      const activeIdx = currentResult.activeSheetIndex !== undefined ? currentResult.activeSheetIndex : 0;
       updatedSheets = [...updatedSheets];
-      updatedSheets[currentResult.activeSheetIndex] = {
-        ...updatedSheets[currentResult.activeSheetIndex],
+      updatedSheets[activeIdx] = {
+        ...updatedSheets[activeIdx],
         location,
         date,
         season,
@@ -143,6 +150,10 @@ export default function App() {
   const handleSaveToDatabase = async () => {
     if (!currentResult) return;
 
+    const topYear = currentResult.year || (currentResult.date ? currentResult.date.match(/\b(19\d\d|20\d\d)\b/)?.[1] : '');
+    const topLoc = currentResult.location || '';
+    const topSeason = currentResult.season || '';
+
     const sheetsToSave =
       currentResult.sheets && currentResult.sheets.length > 0
         ? currentResult.sheets
@@ -163,13 +174,13 @@ export default function App() {
             },
           ];
 
-    // Validate mandatory fields
+    // Validate mandatory fields across all sheets using sheet-level or top-level metadata fallback
     for (const s of sheetsToSave) {
-      const sheetYear = s.year || currentResult.year;
-      const sheetLoc = s.location || currentResult.location;
-      const sheetSeason = s.season || currentResult.season;
+      const sheetYear = (s.year || topYear || '').trim();
+      const sheetLoc = (s.location || topLoc || '').trim();
+      const sheetSeason = (s.season || topSeason || '').trim();
 
-      if (!sheetYear || !sheetLoc || !sheetSeason) {
+      if (!sheetYear || !sheetLoc || !sheetSeason || sheetYear.includes('-- Select')) {
         setDbSaveStatus({
           type: 'error',
           message:
@@ -177,6 +188,17 @@ export default function App() {
         });
         return;
       }
+
+      // Sync resolved mandatory metadata onto the sheet object
+      s.year = sheetYear;
+      s.location = sheetLoc;
+      s.season = sheetSeason;
+    }
+
+    function formatStringOrNull(val: any): string | null {
+      if (val === null || val === undefined) return null;
+      const str = String(val).trim();
+      return str === '' || str === '-' ? null : str;
     }
 
     function extractNumeric(val: any): number | null {
@@ -184,6 +206,25 @@ export default function App() {
       const str = String(val).replace(/[^0-9.-]/g, '');
       const num = parseFloat(str);
       return isNaN(num) ? null : num;
+    }
+
+    function getFieldValueByRegex(
+      rowObj: Record<string, any>,
+      regexes: RegExp[],
+      excludeRegex?: RegExp
+    ): any {
+      for (const rx of regexes) {
+        for (const key of Object.keys(rowObj)) {
+          if (excludeRegex && excludeRegex.test(key)) continue;
+          if (rx.test(key)) {
+            const val = rowObj[key];
+            if (val !== undefined && val !== null && val !== '') {
+              return val;
+            }
+          }
+        }
+      }
+      return null;
     }
 
     const formattedRecords: any[] = [];
@@ -204,47 +245,89 @@ export default function App() {
           row['ID'] ||
           `EP-${idx + 1}`;
 
+        // Flexible extraction for EP Value
+        const rawEp =
+          row['epValue'] ??
+          row['EP. Value in ohm'] ??
+          row['EP Value in ohm'] ??
+          row['EP Value'] ??
+          row['E/P Value'] ??
+          row['EP. Value'] ??
+          row['Earth Resistance Value (Ohms)'] ??
+          row['Value'] ??
+          getFieldValueByRegex(
+            row,
+            [
+              /ep[\.\s]*value/i,
+              /e\/p[\.\s]*value/i,
+              /earth.*resistance/i,
+              /pit.*value/i,
+              /ep/i,
+            ],
+            /pit\s*no|sl\s*no|id|description|date/i
+          );
+
+        // Flexible extraction for Grid Value
+        const rawGrid =
+          row['gridValue'] ??
+          row['Grid. Value in ohm'] ??
+          row['Grid Value in ohm'] ??
+          row['Grid Value'] ??
+          row['Grid. Value'] ??
+          row['Grid Value (Ohms)'] ??
+          row['Grid Resistance'] ??
+          getFieldValueByRegex(
+            row,
+            [
+              /grid[\.\s]*value/i,
+              /grid.*resistance/i,
+              /grid/i,
+            ],
+            /description|date|pit\s*no|earth\s*pit/i
+          );
+
         formattedRecords.push({
           year: sheetYear,
           location: sheetLoc,
           season: sheetSeason,
           earthPitNo: String(earthPitNo).trim(),
           inspectionDate: s.date || currentResult.date || row['Inspection Date'] || row['Date'] || null,
-          epValue: extractNumeric(
-            row['epValue'] ??
-              row['EP Value'] ??
-              row['E/P Value'] ??
-              row['Earth Resistance Value (Ohms)'] ??
-              row['Value']
-          ),
-          gridValue: extractNumeric(
-            row['gridValue'] ??
-              row['Grid Value'] ??
-              row['Grid Value (Ohms)'] ??
-              row['Grid Resistance']
-          ),
+          epValue: formatStringOrNull(rawEp),
+          gridValue: formatStringOrNull(rawGrid),
           description:
             row['description'] ||
             row['Description'] ||
             row['Description / Location'] ||
             row['Details'] ||
+            getFieldValueByRegex(row, [/desc/i, /location/i, /detail/i]) ||
             null,
           checkForExternalDamage:
             row['checkForExternalDamage'] ||
+            row['Check for External Damages'] ||
             row['Check for external damage'] ||
             row['External Damage'] ||
+            getFieldValueByRegex(row, [/external.*damage/i, /damage/i]) ||
             null,
           checkForAvailabilityOfPitMarkers:
             row['checkForAvailabilityOfPitMarkers'] ||
+            row['Check for availability of Pit Markers'] ||
             row['Check for availability of pit markers'] ||
             row['Pit Markers'] ||
+            getFieldValueByRegex(row, [/pit.*marker/i, /marker/i]) ||
             null,
           checkContinuityOfEarthingConductors:
             row['checkContinuityOfEarthingConductors'] ||
+            row['Check continuity of Earthing conductors'] ||
             row['Check continuity of earthing conductors'] ||
             row['Continuity'] ||
+            getFieldValueByRegex(row, [/continuity/i, /conductor/i]) ||
             null,
-          remarks: row['remarks'] || row['Remarks'] || row['Comments'] || null,
+          remarks:
+            row['remarks'] ||
+            row['Remarks'] ||
+            row['Comments'] ||
+            getFieldValueByRegex(row, [/remark/i, /comment/i]) ||
+            null,
           reviewByName: s.reviewedByName || currentResult.reviewedByName || null,
           reviewByDesignation: s.reviewedByDesignation || currentResult.reviewedByDesignation || null,
           workDoneByName: s.workDoneByName || currentResult.workDoneByName || null,
@@ -297,6 +380,8 @@ export default function App() {
       {/* Top Navbar */}
       <Navbar
         currentResult={currentResult}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
         onLoadSample={handleLoadSample}
         onOpenExport={() => setIsExportOpen(true)}
         onSaveToDb={handleSaveToDatabase}
@@ -306,11 +391,17 @@ export default function App() {
 
       {/* Main App Canvas */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {/* Upload Zone */}
-        <FileUpload
-          onExtractionSuccess={handleExtractionSuccess}
-          onLoadSample={handleLoadSample}
-        />
+        {activeTab === 'db' ? (
+          <DbComparisonView />
+        ) : activeTab === 'crud' ? (
+          <DbCrudView />
+        ) : (
+          <>
+            {/* Upload Zone */}
+            <FileUpload
+              onExtractionSuccess={handleExtractionSuccess}
+              onLoadSample={handleLoadSample}
+            />
 
         {/* Database Save Status Alert Banner */}
         {dbSaveStatus && (
@@ -413,21 +504,27 @@ export default function App() {
                   <Layers className="w-4 h-4 text-indigo-400" />
                   <span>Workbook Sheets:</span>
                 </div>
-                <div className="flex items-center space-x-2">
+                <div className="flex items-center space-x-2.5">
                   {currentResult.sheets.map((sheetObj, idx) => {
                     const isActive = currentResult.activeSheetIndex === idx;
+                    const metaSummary = [sheetObj.location, sheetObj.season, sheetObj.year].filter(Boolean).join(' • ');
                     return (
                       <button
                         key={idx}
                         onClick={() => handleSelectSheet(idx)}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-all shrink-0 flex items-center space-x-2 border ${
+                        className={`px-3.5 py-2 rounded-xl text-xs font-medium transition-all shrink-0 flex items-center space-x-2.5 border ${
                           isActive
                             ? 'bg-indigo-600 text-white border-indigo-400 shadow-md shadow-indigo-600/30 font-bold'
                             : 'bg-white/5 hover:bg-white/10 text-slate-300 border-white/10'
                         }`}
                       >
-                        <span>{sheetObj.sheet}</span>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded-md ${isActive ? 'bg-indigo-700/80 text-white' : 'bg-slate-800 text-slate-400'}`}>
+                        <div className="flex flex-col items-start text-left">
+                          <span className="font-semibold text-xs leading-tight">{sheetObj.sheet}</span>
+                          <span className={`text-[10px] font-normal leading-tight mt-0.5 ${isActive ? 'text-indigo-100' : 'text-slate-400'}`}>
+                            {metaSummary || 'No metadata set'}
+                          </span>
+                        </div>
+                        <span className={`text-[10px] px-2 py-0.5 rounded-md ${isActive ? 'bg-indigo-700/90 text-white' : 'bg-slate-800 text-slate-400'}`}>
                           {sheetObj.table ? sheetObj.table.length : 0} rows
                         </span>
                       </button>
@@ -464,6 +561,8 @@ export default function App() {
               Upload a Word (.docx, .doc) or Excel (.xlsx) file, or click "Load Sample Report" to inspect extracted tables.
             </p>
           </div>
+        )}
+          </>
         )}
       </main>
 

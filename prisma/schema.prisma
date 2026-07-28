@@ -1,0 +1,34 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model InspectionRecord {
+  year                                String   @map("year") @db.VarChar(20)
+  location                            String   @map("location") @db.VarChar(100)
+  season                              String   @map("season") @db.VarChar(50)
+  earthPitNo                          String   @map("earth_pit_no") @db.VarChar(100)
+  description                         String?  @map("description")
+  equipmentNo                         String?  @map("equipment_no")
+  permitNo                            String?  @map("permit_no")
+  epValue                             String?  @map("ep_value")
+  gridValue                           String?  @map("grid_value")
+  checkForExternalDamage              String?  @map("check_for_external_damage")
+  checkForAvailabilityOfPitMarkers    String?  @map("check_for_availability_of_pit_markers")
+  checkContinuityOfEarthingConductors String?  @map("check_continuity_of_earthing_conductors")
+  remarks                             String?  @map("remarks")
+  inspectionDate                      String?  @map("inspection_date")
+  workDoneByName                      String?  @map("work_done_by_name")
+  workDoneByDesignation               String?  @map("work_done_by_designation")
+  reviewByName                        String?  @map("review_by_name")
+  reviewByDesignation                 String?  @map("review_by_designation")
+  createdAt                           DateTime @default(now()) @map("created_at")
+  updatedAt                           DateTime @updatedAt @map("updated_at")
+
+  @@id([year, location, season, earthPitNo], name: "primaryKey")
+  @@map("inspection_records")
+}
