@@ -17,8 +17,12 @@ import {
   Table as TableIcon,
   ChevronRight,
   Info,
+  FileSpreadsheet,
+  FileText,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { ExportReportModal } from './ExportReportModal';
+import { ExportDocxReportModal } from './ExportDocxReportModal';
 
 
 interface DbRecord {
@@ -78,6 +82,10 @@ export const DbComparisonView: React.FC = () => {
   // Editable threshold limit for earthing resistance (default 1.0 Ohm)
   const [thresholdLimit, setThresholdLimit] = useState<number>(1.0);
   const [thresholdInput, setThresholdInput] = useState<string>('1.0');
+
+  // Modal for exporting formatted Earth Pit report in Excel or Docx
+  const [isReportModalOpen, setIsReportModalOpen] = useState<boolean>(false);
+  const [isDocxReportModalOpen, setIsDocxReportModalOpen] = useState<boolean>(false);
 
 
   // Fetch available years & locations from DB on mount
@@ -420,6 +428,22 @@ export const DbComparisonView: React.FC = () => {
               <Download className="w-4 h-4" />
               <span>Export Comparison Excel</span>
             </button>
+
+            <button
+              onClick={() => setIsReportModalOpen(true)}
+              className="flex items-center space-x-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-lg transition-all"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Export report in Excel</span>
+            </button>
+
+            <button
+              onClick={() => setIsDocxReportModalOpen(true)}
+              className="flex items-center space-x-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl shadow-lg transition-all"
+            >
+              <FileText className="w-4 h-4" />
+              <span>Export report in Docx</span>
+            </button>
           </div>
         </div>
 
@@ -429,7 +453,7 @@ export const DbComparisonView: React.FC = () => {
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center space-x-1.5">
               <Calendar className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Select Financial Year</span>
+              <span>Select Year</span>
             </label>
             {!isCustomYear ? (
               <div className="space-y-1">
@@ -837,6 +861,25 @@ export const DbComparisonView: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Export Report Pop-up Modals */}
+      <ExportReportModal
+        isOpen={isReportModalOpen}
+        onClose={() => setIsReportModalOpen(false)}
+        availableYears={availableYears}
+        availableLocations={availableLocations}
+        initialYear={activeYear}
+        initialLocation={activeLocation}
+      />
+
+      <ExportDocxReportModal
+        isOpen={isDocxReportModalOpen}
+        onClose={() => setIsDocxReportModalOpen(false)}
+        availableYears={availableYears}
+        availableLocations={availableLocations}
+        initialYear={activeYear}
+        initialLocation={activeLocation}
+      />
     </div>
   );
 };

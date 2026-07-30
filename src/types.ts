@@ -50,6 +50,7 @@ export interface SheetExtractionResult {
 }
 
 export interface WordTableExtractionResult {
+  metadata?: Record<string, string | null>;
   location: string | null;
   date: string | null;
   season?: string;

@@ -2,6 +2,8 @@ import express from 'express';
 import path from 'path';
 import multer from 'multer';
 import JSZip from 'jszip';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import { extractTableWithMetadata, parseTextFallbackTableSegments } from './src/lib/extractWordTable';
@@ -9,7 +11,7 @@ import { optionalAuth, AuthRequest } from './src/middleware/auth.ts';
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024 }, // 25MB
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25MB file limit
 });
 
 function parseFallbackTextTable(text: string): { location: string | null; date: string | null; table: any[] } {
@@ -56,11 +58,147 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json({ limit: '25mb' }));
+  // Enable trust proxy so express-rate-limit accurately identifies client IPs behind reverse proxies (nginx/Cloud Run)
+  app.set('trust proxy', 1);
+
+  // 1. Security Headers (Helmet) - Protect against XSS, MIME-sniffing, clickjacking while allowing iframe preview
+  app.use(
+    helmet({
+      contentSecurityPolicy: false, // Disabled CSP so iframe preview & inline scripts work smoothly
+      frameguard: false, // Allowed preview rendering inside iframe
+      crossOriginEmbedderPolicy: false,
+      hidePoweredBy: true,
+      xssFilter: true,
+      noSniff: true,
+    })
+  );
+
+  // 2. Anti-DDoS Rate Limiters
+  // Global API Rate Limiter: Max 300 requests per 15 minutes per IP
+  const globalApiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { trustProxy: false },
+    message: { error: 'Too many requests from this IP, please try again after 15 minutes.' },
+  });
+
+  // Document Upload Rate Limiter: Max 20 parsing requests per 15 mins to prevent CPU/Gemini API abuse
+  const docParseLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { trustProxy: false },
+    message: { error: 'Upload rate limit exceeded. You can parse up to 20 documents per 15 minutes.' },
+  });
+
+  // DB Write / Mutation Rate Limiter: Max 60 write requests per 15 mins
+  const dbMutationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    validate: { trustProxy: false },
+    message: { error: 'Database mutation rate limit reached. Please wait a few minutes before saving or deleting again.' },
+  });
+
+  // Apply general API rate limiter
+  app.use('/api/', globalApiLimiter);
+
+  // 3. Request Body Limit - Protect against large payload buffer flooding (10MB JSON max)
+  app.use(express.json({ limit: '10mb' }));
 
   // Health check endpoint
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  });
+
+  // User Authentication & RBAC Endpoints
+  app.post('/api/login', async (req, res) => {
+    try {
+      const { userid, password } = req.body || {};
+      const { validateLoginCredentials } = await import('./src/db/userAuthStore.ts');
+      const result = await validateLoginCredentials(userid || '', password || '');
+
+      if (result.success && result.user) {
+        return res.json({
+          status: 'success',
+          user: {
+            id: result.user.id,
+            userid: result.user.userid,
+            role: result.user.role,
+          },
+        });
+      } else {
+        return res.status(401).json({ error: result.error || 'Invalid User ID or Password' });
+      }
+    } catch (err: any) {
+      console.error('API POST /api/login error:', err);
+      return res.status(500).json({ error: 'Server authentication error' });
+    }
+  });
+
+  app.get('/api/user-role', async (req, res) => {
+    try {
+      const queryUser = (req.query.email as string) || (req.query.userid as string) || '';
+      const { normalizeUserid } = await import('./src/db/userAuthStore.ts');
+      const useridKey = normalizeUserid(queryUser);
+
+      let role = 'viewer';
+      if (useridKey === 'admin') role = 'admin';
+      else if (useridKey === 'admin user') role = 'admin_user';
+      else if (useridKey === 'user') role = 'viewer';
+
+      return res.json({ status: 'success', userid: useridKey, role });
+    } catch (err: any) {
+      console.error('API GET /api/user-role error:', err);
+      return res.status(500).json({ error: 'Failed to determine user role' });
+    }
+  });
+
+  app.get('/api/admin-users', async (req, res) => {
+    try {
+      const { getAllUserAccounts } = await import('./src/db/userAuthStore.ts');
+      const users = await getAllUserAccounts();
+      return res.json({ status: 'success', users });
+    } catch (err: any) {
+      console.error('API GET /api/admin-users error:', err);
+      return res.status(500).json({ error: 'Failed to fetch admin users' });
+    }
+  });
+
+  app.post('/api/admin-users', dbMutationLimiter, async (req, res) => {
+    try {
+      const { username, role, password } = req.body;
+      if (!username || !role) {
+        return res.status(400).json({ error: 'User ID and role are required' });
+      }
+
+      const { addUserAccount } = await import('./src/db/userAuthStore.ts');
+      const newUser = await addUserAccount(username, password || 'pmhbl12345', role as any);
+      return res.json({ status: 'success', user: newUser });
+    } catch (err: any) {
+      console.error('API POST /api/admin-users error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to save user' });
+    }
+  });
+
+  app.delete('/api/admin-users/:id', dbMutationLimiter, async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: 'Invalid user ID' });
+      }
+
+      const { deleteUserAccount } = await import('./src/db/userAuthStore.ts');
+      await deleteUserAccount(id);
+      return res.json({ status: 'success', deleted: true });
+    } catch (err: any) {
+      console.error('API DELETE /api/admin-users/:id error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to delete admin user' });
+    }
   });
 
   // Cloud SQL Records Endpoints
@@ -106,7 +244,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/records', optionalAuth, async (req: AuthRequest, res) => {
+  app.post('/api/records', dbMutationLimiter, optionalAuth, async (req: AuthRequest, res) => {
     try {
       const { records } = req.body;
       if (!Array.isArray(records) || records.length === 0) {
@@ -128,11 +266,79 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/records', optionalAuth, async (req: AuthRequest, res) => {
+  app.delete('/api/records', dbMutationLimiter, optionalAuth, async (req: AuthRequest, res) => {
     try {
-      const { year, location, earthPitNo, season } = req.body;
+      const { records: batchRecords, year, location, earthPitNo, season } = req.body;
+
+      // Handle batch deletion if array of records is provided
+      if (Array.isArray(batchRecords) && batchRecords.length > 0) {
+        let totalDeletedCount = 0;
+        const allDeletedRecords: any[] = [];
+        const errors: string[] = [];
+
+        for (const item of batchRecords) {
+          const itemPit = item.earthPitNo || item.earth_pit_no;
+          if (!itemPit) continue;
+
+          try {
+            let itemDeleted = 0;
+            let itemRecords: any[] = [];
+
+            try {
+              const { deleteInspectionRecordWithPrisma } = await import('./src/db/prisma.ts');
+              const prismaRes = await deleteInspectionRecordWithPrisma(
+                item.year,
+                item.location,
+                itemPit,
+                item.season
+              );
+              itemDeleted = prismaRes.count;
+              if (prismaRes.records) itemRecords = prismaRes.records;
+            } catch {
+              const { deleteInspectionRecord } = await import('./src/db/inspectionRecords.ts');
+              const result = await deleteInspectionRecord(
+                item.year,
+                item.location,
+                itemPit,
+                item.season
+              );
+              itemDeleted = result ? result.length : 0;
+              itemRecords = result || [];
+            }
+
+            if (itemDeleted === 0) {
+              const { deleteInspectionRecord } = await import('./src/db/inspectionRecords.ts');
+              const fallbackRes = await deleteInspectionRecord(
+                item.year,
+                item.location,
+                itemPit,
+                item.season
+              );
+              itemDeleted = fallbackRes ? fallbackRes.length : 0;
+              itemRecords = fallbackRes || [];
+            }
+
+            totalDeletedCount += itemDeleted;
+            if (itemRecords.length > 0) {
+              allDeletedRecords.push(...itemRecords);
+            }
+          } catch (err: any) {
+            errors.push(`Failed to delete ${itemPit}: ${err.message}`);
+          }
+        }
+
+        return res.json({
+          status: 'success',
+          deletedCount: totalDeletedCount,
+          tableName: 'inspection_records',
+          deleted: allDeletedRecords,
+          errors: errors.length > 0 ? errors : undefined,
+        });
+      }
+
+      // Single record deletion
       if (!earthPitNo) {
-        return res.status(400).json({ error: 'Missing required parameter: earthPitNo' });
+        return res.status(400).json({ error: 'Missing required parameter: earthPitNo or records array' });
       }
 
       console.log(`[DELETE /api/records] Delete requested for table "inspection_records" with primary key fields:`, {
@@ -188,7 +394,7 @@ async function startServer() {
   });
 
   // Server-side document parsing endpoint
-  app.post('/api/parse-doc', (req, res, next) => {
+  app.post('/api/parse-doc', docParseLimiter, (req, res, next) => {
     upload.single('file')(req, res, (err) => {
       if (err) {
         return res.status(400).json({ error: `File upload error: ${err.message}` });

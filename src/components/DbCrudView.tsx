@@ -98,6 +98,14 @@ export const DbCrudView: React.FC = () => {
   const [deletingRecord, setDeletingRecord] = useState<DbRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
+  // Multi-row Selection State
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [isBatchDeleteModalOpen, setIsBatchDeleteModalOpen] = useState<boolean>(false);
+  const [isBatchDeleting, setIsBatchDeleting] = useState<boolean>(false);
+
+  // Helper to generate composite key for a record
+  const getRecordKey = (r: DbRecord) => `${r.year}|${r.location}|${r.season}|${r.earthPitNo}`;
+
   // Notification Banner
   const [banner, setBanner] = useState<{
     type: 'success' | 'error';
@@ -176,6 +184,95 @@ export const DbCrudView: React.FC = () => {
     const start = (currentPage - 1) * pageSize;
     return filteredRecords.slice(start, start + pageSize);
   }, [filteredRecords, currentPage]);
+
+  // Selected records list
+  const selectedRecordsList = useMemo(() => {
+    return records.filter((r) => selectedKeys.has(getRecordKey(r)));
+  }, [records, selectedKeys]);
+
+  // Selection states for filtered records
+  const isAllFilteredSelected = useMemo(() => {
+    if (filteredRecords.length === 0) return false;
+    return filteredRecords.every((r) => selectedKeys.has(getRecordKey(r)));
+  }, [filteredRecords, selectedKeys]);
+
+  const isSomeFilteredSelected = useMemo(() => {
+    if (filteredRecords.length === 0) return false;
+    return filteredRecords.some((r) => selectedKeys.has(getRecordKey(r))) && !isAllFilteredSelected;
+  }, [filteredRecords, selectedKeys, isAllFilteredSelected]);
+
+  // Toggle single row selection
+  const handleToggleSelectRow = (r: DbRecord) => {
+    const key = getRecordKey(r);
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+
+  // Toggle select all filtered records
+  const handleToggleSelectAllFiltered = () => {
+    if (isAllFilteredSelected) {
+      const filteredKeysSet = new Set(filteredRecords.map(getRecordKey));
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        filteredKeysSet.forEach((k) => next.delete(k));
+        return next;
+      });
+    } else {
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        filteredRecords.forEach((r) => next.add(getRecordKey(r)));
+        return next;
+      });
+    }
+  };
+
+  // Clear all selections
+  const handleDeselectAll = () => {
+    setSelectedKeys(new Set());
+  };
+
+  // Confirm and process Batch Delete
+  const handleBatchDeleteConfirm = async () => {
+    if (selectedRecordsList.length === 0) return;
+
+    setIsBatchDeleting(true);
+    try {
+      const res = await fetch('/api/records', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ records: selectedRecordsList }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to delete selected records from database');
+      }
+
+      setBanner({
+        type: 'success',
+        message: `Successfully deleted ${data.deletedCount || selectedRecordsList.length} inspection record(s) from PostgreSQL database!`,
+      });
+
+      setSelectedKeys(new Set());
+      setIsBatchDeleteModalOpen(false);
+      await fetchRecords();
+      await fetchOptions();
+    } catch (err: any) {
+      setBanner({
+        type: 'error',
+        message: `Error during batch delete: ${err.message}`,
+      });
+    } finally {
+      setIsBatchDeleting(false);
+    }
+  };
 
   // Handle open Create Modal
   const handleOpenCreate = () => {
@@ -476,10 +573,55 @@ export const DbCrudView: React.FC = () => {
             </span>
           </div>
 
-          <div className="text-slate-400 text-[11px]">
-            Primary Key: <span className="text-indigo-300 font-mono">(year, location, season, earth_pit_no)</span>
+          <div className="flex items-center space-x-3 text-slate-400 text-[11px]">
+            {selectedKeys.size > 0 && (
+              <span className="text-amber-300 font-mono font-bold bg-amber-950/60 border border-amber-500/30 px-2 py-0.5 rounded-lg">
+                {selectedKeys.size} selected
+              </span>
+            )}
+            <span>
+              Primary Key: <span className="text-indigo-300 font-mono">(year, location, season, earth_pit_no)</span>
+            </span>
           </div>
         </div>
+
+        {/* Batch Selection Action Bar */}
+        {selectedKeys.size > 0 && (
+          <div className="p-3 bg-indigo-950/90 border-b border-indigo-500/40 flex flex-wrap items-center justify-between gap-3 text-xs text-indigo-100 animate-fadeIn">
+            <div className="flex items-center space-x-2.5 font-bold">
+              <span className="px-2.5 py-1 bg-indigo-600 text-white rounded-lg text-xs font-mono shadow">
+                {selectedKeys.size} Selected
+              </span>
+              <span className="text-indigo-200">
+                {selectedKeys.size === 1
+                  ? '1 row selected for batch actions'
+                  : `${selectedKeys.size} rows selected across database`}
+              </span>
+            </div>
+
+            <div className="flex items-center space-x-2">
+              <button
+                onClick={handleToggleSelectAllFiltered}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-indigo-200 font-semibold rounded-lg text-[11px] transition-all border border-indigo-700/50"
+              >
+                {isAllFilteredSelected ? 'Deselect All Filtered' : `Select All Filtered (${filteredRecords.length})`}
+              </button>
+              <button
+                onClick={handleDeselectAll}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-lg text-[11px] transition-all border border-slate-700"
+              >
+                Clear Selection
+              </button>
+              <button
+                onClick={() => setIsBatchDeleteModalOpen(true)}
+                className="flex items-center space-x-1.5 px-4 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-lg text-xs shadow-md transition-all transform hover:scale-[1.02]"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Selected ({selectedKeys.size})</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Loading State */}
         {loading ? (
@@ -518,6 +660,18 @@ export const DbCrudView: React.FC = () => {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-950 text-slate-300 text-[11px] font-bold uppercase tracking-wider border-b border-slate-800">
+                  <th className="py-3 px-3 text-center w-10 border-r border-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={isAllFilteredSelected}
+                      ref={(el) => {
+                        if (el) el.indeterminate = isSomeFilteredSelected;
+                      }}
+                      onChange={handleToggleSelectAllFiltered}
+                      className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                      title={isAllFilteredSelected ? 'Deselect all filtered rows' : 'Select all filtered rows'}
+                    />
+                  </th>
                   <th className="py-3 px-3 text-center w-12 border-r border-slate-800">#</th>
                   <th className="py-3 px-3 border-r border-slate-800">Earth Pit No</th>
                   <th className="py-3 px-3 border-r border-slate-800">Season</th>
@@ -533,11 +687,26 @@ export const DbCrudView: React.FC = () => {
               <tbody className="divide-y divide-slate-800/80 text-xs font-mono text-slate-200">
                 {paginatedRecords.map((r, idx) => {
                   const globalIdx = (currentPage - 1) * pageSize + idx + 1;
+                  const key = getRecordKey(r);
+                  const isSelected = selectedKeys.has(key);
                   return (
                     <tr
                       key={`${r.year}-${r.location}-${r.season}-${r.earthPitNo}-${idx}`}
-                      className="hover:bg-slate-800/50 transition-colors"
+                      className={`transition-colors ${
+                        isSelected
+                          ? 'bg-indigo-950/40 hover:bg-indigo-900/40 border-l-2 border-indigo-500'
+                          : 'hover:bg-slate-800/50'
+                      }`}
                     >
+                      <td className="py-3 px-3 text-center border-r border-slate-800/80">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleToggleSelectRow(r)}
+                          className="w-4 h-4 rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        />
+                      </td>
+
                       <td className="py-3 px-3 text-center text-slate-400 text-[11px] border-r border-slate-800/80">
                         {globalIdx}
                       </td>
@@ -962,6 +1131,70 @@ export const DbCrudView: React.FC = () => {
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl shadow-lg transition-all disabled:opacity-50"
               >
                 {isDeleting ? 'Deleting via Prisma...' : 'Yes, Delete Record'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* BATCH DELETE CONFIRMATION MODAL */}
+      {isBatchDeleteModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fadeIn">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-5 text-slate-100">
+            <div className="flex items-center space-x-3 text-rose-400">
+              <div className="p-3 bg-rose-500/20 rounded-2xl border border-rose-500/30">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-100">Batch Delete Selected Records</h3>
+                <p className="text-xs text-slate-400">
+                  {selectedRecordsList.length} record(s) selected for deletion
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Are you sure you want to permanently delete{' '}
+              <strong className="text-rose-400 font-mono">{selectedRecordsList.length}</strong> selected inspection record(s) from the <span className="font-mono text-indigo-300">inspection_records</span> PostgreSQL table?
+            </p>
+
+            <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800 text-[11px] text-slate-300 max-h-48 overflow-y-auto space-y-1.5 font-mono">
+              <div className="text-slate-400 font-sans text-[10px] uppercase font-bold tracking-wider mb-1">
+                Selected Records Summary:
+              </div>
+              {selectedRecordsList.slice(0, 10).map((rec, i) => (
+                <div key={i} className="truncate text-emerald-300/90 flex items-center justify-between border-b border-slate-900 pb-1">
+                  <span className="font-bold">{rec.earthPitNo}</span>
+                  <span className="text-slate-400 text-[10px]">
+                    {rec.season}, {rec.year} ({rec.location})
+                  </span>
+                </div>
+              ))}
+              {selectedRecordsList.length > 10 && (
+                <div className="text-slate-500 italic pt-1 text-center font-sans">
+                  ...and {selectedRecordsList.length - 10} more records
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end space-x-3 pt-2 border-t border-slate-800/80">
+              <button
+                onClick={() => setIsBatchDeleteModalOpen(false)}
+                disabled={isBatchDeleting}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleBatchDeleteConfirm}
+                disabled={isBatchDeleting}
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl shadow-lg transition-all disabled:opacity-50 flex items-center space-x-2"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>
+                  {isBatchDeleting
+                    ? `Deleting ${selectedRecordsList.length} Records...`
+                    : `Yes, Delete ${selectedRecordsList.length} Records`}
+                </span>
               </button>
             </div>
           </div>

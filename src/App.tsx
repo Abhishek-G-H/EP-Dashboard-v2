@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
-import { Navbar } from './components/Navbar';
+import React, { useState, useEffect } from 'react';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { auth } from './lib/firebase';
+import { Navbar, UserRole } from './components/Navbar';
 import { FileUpload } from './components/FileUpload';
 import { MetadataHeader } from './components/MetadataHeader';
 import { TableEditor } from './components/TableEditor';
@@ -7,8 +9,10 @@ import { ExportModal } from './components/ExportModal';
 import { RawJsonView } from './components/RawJsonView';
 import { DbComparisonView } from './components/DbComparisonView';
 import { DbCrudView } from './components/DbCrudView';
+import { AdminUsersView } from './components/AdminUsersView';
+import { LoginView } from './components/LoginView';
 import { SAMPLE_EARTHING_REPORT } from './lib/sampleData';
-import { WordTableExtractionResult, WordTableRow } from './types';
+import { WordTableExtractionResult, WordTableRow, ALLOWED_LOCATIONS } from './types';
 import {
   FileSpreadsheet,
   Download,
@@ -20,22 +24,91 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
+  ShieldCheck,
+  Building2,
+  Sparkles,
+  ChevronDown,
+  ChevronUp,
+  SlidersHorizontal,
+  MapPin,
+  CalendarDays,
+  CloudRain,
 } from 'lucide-react';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'extractor' | 'db' | 'crud'>('extractor');
-  // Start with sample data pre-loaded for instant interactive experience
-  const [currentResult, setCurrentResult] = useState<WordTableExtractionResult | null>(
-    SAMPLE_EARTHING_REPORT
-  );
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [allowedDomain, setAllowedDomain] = useState<string>(''); // Default empty allows all domains
+
+  const [userRole, setUserRole] = useState<UserRole>('viewer');
+  const [roleLoading, setRoleLoading] = useState<boolean>(false);
+
+  const [activeTab, setActiveTab] = useState<'extractor' | 'db' | 'crud' | 'users'>('db');
+  const [currentResult, setCurrentResult] = useState<WordTableExtractionResult | null>(null);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
   const [isSavingDb, setIsSavingDb] = useState<boolean>(false);
+  const [showSheetMetadataGrid, setShowSheetMetadataGrid] = useState<boolean>(false);
   const [dbSaveStatus, setDbSaveStatus] = useState<{
     type: 'success' | 'error' | null;
     message: string;
     count?: number;
   } | null>(null);
+
+  // Load stored authentication session on mount
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('pmhbl_auth_user');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && parsed.userid) {
+          setCurrentUser({
+            uid: parsed.userid,
+            email: parsed.userid,
+            displayName: parsed.userid,
+          } as any);
+          const role: UserRole = parsed.role || 'viewer';
+          setUserRole(role);
+          if (role === 'viewer') {
+            setActiveTab('db');
+          } else if (role === 'admin_user') {
+            setActiveTab('extractor');
+          } else if (role === 'admin') {
+            setActiveTab('extractor');
+          }
+        }
+      }
+    } catch (e) {
+      console.error('Error restoring session:', e);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const handleLoginSuccess = (authUser: { userid: string; role: UserRole }) => {
+    setCurrentUser({
+      uid: authUser.userid,
+      email: authUser.userid,
+      displayName: authUser.userid,
+    } as any);
+    setUserRole(authUser.role);
+    if (authUser.role === 'viewer') {
+      setActiveTab('db');
+    } else {
+      setActiveTab('extractor');
+    }
+  };
+
+  const handleSignOut = () => {
+    try {
+      localStorage.removeItem('pmhbl_auth_user');
+      setCurrentUser(null);
+      setUserRole('viewer');
+      setActiveTab('db');
+    } catch (err) {
+      console.error('Error signing out:', err);
+    }
+  };
 
   const handleExtractionSuccess = (result: WordTableExtractionResult) => {
     setCurrentResult(result);
@@ -95,21 +168,25 @@ export default function App() {
 
     let updatedSheets = currentResult.sheets;
     if (updatedSheets && updatedSheets.length > 0) {
-      const activeIdx = currentResult.activeSheetIndex !== undefined ? currentResult.activeSheetIndex : 0;
-      updatedSheets = [...updatedSheets];
-      updatedSheets[activeIdx] = {
-        ...updatedSheets[activeIdx],
-        location,
-        date,
-        season,
-        year,
-        equipmentNo,
-        permitNo,
-        workDoneByName,
-        workDoneByDesignation,
-        reviewedByName,
-        reviewedByDesignation,
-      };
+      const activeIdx = currentResult.activeSheetIndex ?? 0;
+      updatedSheets = updatedSheets.map((sh, idx) => {
+        if (idx === activeIdx) {
+          return {
+            ...sh,
+            location,
+            date,
+            season,
+            year,
+            equipmentNo,
+            permitNo,
+            workDoneByName,
+            workDoneByDesignation,
+            reviewedByName,
+            reviewedByDesignation,
+          };
+        }
+        return sh;
+      });
     }
 
     setCurrentResult({
@@ -124,6 +201,63 @@ export default function App() {
       workDoneByDesignation,
       reviewedByName,
       reviewedByDesignation,
+      sheets: updatedSheets,
+    });
+  };
+
+  const handleUpdateSingleSheetMetadata = (
+    sheetIndex: number,
+    field: 'location' | 'year' | 'season' | 'date',
+    value: string
+  ) => {
+    if (!currentResult || !currentResult.sheets) return;
+
+    setDbSaveStatus(null);
+
+    const updatedSheets = currentResult.sheets.map((sh, idx) => {
+      if (idx === sheetIndex) {
+        return {
+          ...sh,
+          [field]: value,
+        };
+      }
+      return sh;
+    });
+
+    const activeIdx = currentResult.activeSheetIndex ?? 0;
+    const activeSheet = updatedSheets[activeIdx] || updatedSheets[0];
+
+    setCurrentResult({
+      ...currentResult,
+      location: activeSheet.location || currentResult.location,
+      year: activeSheet.year || currentResult.year,
+      season: activeSheet.season || currentResult.season,
+      date: activeSheet.date || currentResult.date,
+      sheets: updatedSheets,
+    });
+  };
+
+  const handleApplyMetadataToAllSheets = (
+    location: string,
+    year: string,
+    season: string
+  ) => {
+    if (!currentResult || !currentResult.sheets) return;
+
+    setDbSaveStatus(null);
+
+    const updatedSheets = currentResult.sheets.map((sh) => ({
+      ...sh,
+      location,
+      year,
+      season,
+    }));
+
+    setCurrentResult({
+      ...currentResult,
+      location,
+      year,
+      season,
       sheets: updatedSheets,
     });
   };
@@ -174,7 +308,7 @@ export default function App() {
             },
           ];
 
-    // Validate mandatory fields across all sheets using sheet-level or top-level metadata fallback
+    // Validate and sync mandatory fields across all sheets using sheet-level or top-level metadata fallback
     for (const s of sheetsToSave) {
       const sheetYear = (s.year || topYear || '').trim();
       const sheetLoc = (s.location || topLoc || '').trim();
@@ -201,13 +335,6 @@ export default function App() {
       return str === '' || str === '-' ? null : str;
     }
 
-    function extractNumeric(val: any): number | null {
-      if (val === null || val === undefined || val === '') return null;
-      const str = String(val).replace(/[^0-9.-]/g, '');
-      const num = parseFloat(str);
-      return isNaN(num) ? null : num;
-    }
-
     function getFieldValueByRegex(
       rowObj: Record<string, any>,
       regexes: RegExp[],
@@ -228,14 +355,18 @@ export default function App() {
     }
 
     const formattedRecords: any[] = [];
+    const seenCompositeKeys = new Map<string, number>();
+
     for (const s of sheetsToSave) {
-      const sheetYear = s.year || currentResult.year || '';
-      const sheetLoc = s.location || currentResult.location || 'Mangalore';
-      const sheetSeason = s.season || currentResult.season || 'Pre Mansoon';
+      if (!s.table || s.table.length === 0) continue;
+
+      const sheetYear = s.year || topYear || '';
+      const sheetLoc = s.location || topLoc || 'Mangalore';
+      const sheetSeason = s.season || topSeason || 'Pre Monsoon';
 
       for (let idx = 0; idx < s.table.length; idx++) {
         const row = s.table[idx];
-        const earthPitNo =
+        let basePitNo =
           row['earthPitNo'] ||
           row['Earth Pit No.'] ||
           row['Earth Pit No'] ||
@@ -244,6 +375,12 @@ export default function App() {
           row['Sl No'] ||
           row['ID'] ||
           `EP-${idx + 1}`;
+
+        basePitNo = String(basePitNo).trim();
+
+        // Keep natural pit number (e.g. EP-01) without renaming, so PostgreSQL primary key
+        // (year, location, season, earthPitNo) accurately updates/merges duplicate entries.
+        let finalPitNo = basePitNo;
 
         // Flexible extraction for EP Value
         const rawEp =
@@ -290,7 +427,7 @@ export default function App() {
           year: sheetYear,
           location: sheetLoc,
           season: sheetSeason,
-          earthPitNo: String(earthPitNo).trim(),
+          earthPitNo: finalPitNo,
           inspectionDate: s.date || currentResult.date || row['Inspection Date'] || row['Date'] || null,
           epValue: formatStringOrNull(rawEp),
           gridValue: formatStringOrNull(rawGrid),
@@ -375,6 +512,25 @@ export default function App() {
     }
   };
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen mesh-bg text-slate-100 flex items-center justify-center font-sans antialiased">
+        <div className="flex flex-col items-center space-y-3 p-8 glass-panel rounded-3xl border border-white/10 shadow-2xl">
+          <Loader2 className="w-8 h-8 text-indigo-400 animate-spin" />
+          <p className="text-xs font-mono text-slate-300">Verifying Authentication & Security Credentials...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <LoginView
+        onLoginSuccess={(authUser) => handleLoginSuccess(authUser as any)}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen mesh-bg text-slate-100 flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
       {/* Top Navbar */}
@@ -387,21 +543,28 @@ export default function App() {
         onSaveToDb={handleSaveToDatabase}
         isSavingDb={isSavingDb}
         onClear={handleClear}
+        currentUser={currentUser}
+        userRole={userRole}
+        allowedDomain={allowedDomain}
+        onSignOut={handleSignOut}
       />
 
       {/* Main App Canvas */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {activeTab === 'db' ? (
+        {/* Role-based view guards */}
+        {userRole === 'viewer' || activeTab === 'db' ? (
           <DbComparisonView />
-        ) : activeTab === 'crud' ? (
+        ) : activeTab === 'users' && userRole === 'admin' ? (
+          <AdminUsersView currentUserEmail={currentUser.email || ''} />
+        ) : activeTab === 'crud' && userRole !== 'viewer' ? (
           <DbCrudView />
         ) : (
           <>
-            {/* Upload Zone */}
-            <FileUpload
-              onExtractionSuccess={handleExtractionSuccess}
-              onLoadSample={handleLoadSample}
-            />
+              {/* Upload Zone */}
+              <FileUpload
+                onExtractionSuccess={handleExtractionSuccess}
+                onLoadSample={handleLoadSample}
+              />
 
         {/* Database Save Status Alert Banner */}
         {dbSaveStatus && (
@@ -497,14 +660,33 @@ export default function App() {
               </div>
             </div>
 
-            {/* Sheet Tabs Selector (when multi-sheet workbook is extracted) */}
+            {/* Sheet Tabs Selector & Per-Sheet Metadata Manager */}
             {currentResult.sheets && currentResult.sheets.length > 1 && (
-              <div className="glass-panel p-3 rounded-2xl border border-white/10 shadow-lg flex items-center space-x-3 overflow-x-auto scrollbar-thin">
-                <div className="flex items-center space-x-2 shrink-0 px-2 text-xs font-bold text-indigo-300 border-r border-white/10 pr-4">
-                  <Layers className="w-4 h-4 text-indigo-400" />
-                  <span>Workbook Sheets:</span>
+              <div className="glass-panel p-4 rounded-2xl border border-white/10 shadow-lg space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                  <div className="flex items-center space-x-2 text-xs font-bold text-indigo-300">
+                    <Layers className="w-4 h-4 text-indigo-400" />
+                    <span>Workbook Sheets ({currentResult.sheets.length}):</span>
+                  </div>
+
+                  <button
+                    onClick={() => setShowSheetMetadataGrid(!showSheetMetadataGrid)}
+                    className="flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 rounded-xl text-xs font-semibold transition-all shadow-sm"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>
+                      {showSheetMetadataGrid ? 'Hide Per-Sheet Settings' : 'Select Year, Location & Season for Each Sheet'}
+                    </span>
+                    {showSheetMetadataGrid ? (
+                      <ChevronUp className="w-3.5 h-3.5 ml-1" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 ml-1" />
+                    )}
+                  </button>
                 </div>
-                <div className="flex items-center space-x-2.5">
+
+                {/* Horizontal Sheet Pill Tabs */}
+                <div className="flex items-center space-x-2.5 overflow-x-auto scrollbar-thin py-1">
                   {currentResult.sheets.map((sheetObj, idx) => {
                     const isActive = currentResult.activeSheetIndex === idx;
                     const metaSummary = [sheetObj.location, sheetObj.season, sheetObj.year].filter(Boolean).join(' • ');
@@ -531,6 +713,162 @@ export default function App() {
                     );
                   })}
                 </div>
+
+                {/* Expandable Per-Sheet Metadata Settings Table */}
+                {showSheetMetadataGrid && (
+                  <div className="mt-3 pt-3 border-t border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-slate-200">
+                        Specify Different Year, Location & Season for Each Sheet:
+                      </p>
+                      {currentResult.location && currentResult.year && currentResult.season && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleApplyMetadataToAllSheets(
+                              currentResult.location!,
+                              currentResult.year!,
+                              currentResult.season!
+                            );
+                          }}
+                          className="text-[11px] text-indigo-300 hover:text-indigo-100 underline font-medium flex items-center space-x-1"
+                        >
+                          <Sparkles className="w-3 h-3 text-amber-300" />
+                          <span>Apply Active Sheet ({currentResult.location} • {currentResult.year} • {currentResult.season}) to All</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="overflow-x-auto rounded-xl border border-white/10 bg-slate-950/60 p-2">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-white/10 text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                            <th className="p-2.5">Sheet Name</th>
+                            <th className="p-2.5">Location *</th>
+                            <th className="p-2.5">Year *</th>
+                            <th className="p-2.5">Season *</th>
+                            <th className="p-2.5">Extracted Rows</th>
+                            <th className="p-2.5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5">
+                          {currentResult.sheets.map((sheetObj, idx) => {
+                            const isActive = currentResult.activeSheetIndex === idx;
+                            const sheetLoc = sheetObj.location || currentResult.location || 'Mangalore';
+                            const sheetYr = sheetObj.year || currentResult.year || '';
+                            const sheetSn = sheetObj.season || currentResult.season || 'Pre Monsoon';
+
+                            return (
+                              <tr
+                                key={idx}
+                                className={`transition-colors ${
+                                  isActive ? 'bg-indigo-500/10' : 'hover:bg-white/5'
+                                }`}
+                              >
+                                <td className="p-2.5 font-bold text-slate-200">
+                                  <div className="flex items-center space-x-2">
+                                    <span>{sheetObj.sheet}</span>
+                                    {isActive && (
+                                      <span className="text-[9px] bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 px-1.5 py-0.5 rounded-md uppercase font-mono">
+                                        Active
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+
+                                {/* Location dropdown */}
+                                <td className="p-2.5">
+                                  <select
+                                    value={sheetLoc}
+                                    onChange={(e) =>
+                                      handleUpdateSingleSheetMetadata(idx, 'location', e.target.value)
+                                    }
+                                    className="bg-slate-900 border border-indigo-500/40 text-slate-100 font-medium text-xs rounded-lg px-2 py-1 focus:outline-none focus:border-indigo-400 cursor-pointer"
+                                  >
+                                    {ALLOWED_LOCATIONS.map((loc) => (
+                                      <option key={loc} value={loc}>
+                                        {loc}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+
+                                {/* Year dropdown */}
+                                <td className="p-2.5">
+                                  <select
+                                    value={sheetYr}
+                                    onChange={(e) =>
+                                      handleUpdateSingleSheetMetadata(idx, 'year', e.target.value)
+                                    }
+                                    className="bg-slate-900 border border-cyan-500/40 text-slate-100 font-medium text-xs rounded-lg px-2 py-1 focus:outline-none focus:border-cyan-400 cursor-pointer"
+                                  >
+                                    {!sheetYr && <option value="">Select Year</option>}
+                                    {Array.from({ length: 36 }, (_, i) => (2000 + i).toString()).map((yr) => (
+                                      <option key={yr} value={yr}>
+                                        {yr}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+
+                                {/* Season buttons */}
+                                <td className="p-2.5">
+                                  <div className="flex items-center space-x-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateSingleSheetMetadata(idx, 'season', 'Pre Monsoon')
+                                      }
+                                      className={`px-2 py-1 text-[11px] font-bold rounded-md border ${
+                                        sheetSn === 'Pre Monsoon'
+                                          ? 'bg-amber-500/30 text-amber-200 border-amber-400'
+                                          : 'bg-white/5 text-slate-400 border-white/10'
+                                      }`}
+                                    >
+                                      Pre
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateSingleSheetMetadata(idx, 'season', 'Post Monsoon')
+                                      }
+                                      className={`px-2 py-1 text-[11px] font-bold rounded-md border ${
+                                        sheetSn === 'Post Monsoon'
+                                          ? 'bg-indigo-500/30 text-indigo-200 border-indigo-400'
+                                          : 'bg-white/5 text-slate-400 border-white/10'
+                                      }`}
+                                    >
+                                      Post
+                                    </button>
+                                  </div>
+                                </td>
+
+                                {/* Row Count */}
+                                <td className="p-2.5 font-mono text-slate-300">
+                                  {sheetObj.table ? sheetObj.table.length : 0} rows
+                                </td>
+
+                                {/* Switch Sheet Action */}
+                                <td className="p-2.5 text-right">
+                                  <button
+                                    onClick={() => handleSelectSheet(idx)}
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                                      isActive
+                                        ? 'bg-indigo-600 text-white shadow-sm'
+                                        : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                                    }`}
+                                  >
+                                    {isActive ? 'Editing Table' : 'Switch Sheet'}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -538,6 +876,7 @@ export default function App() {
             <MetadataHeader
               data={currentResult}
               onUpdateMetadata={handleUpdateMetadata}
+              onApplyToAllSheets={handleApplyMetadataToAllSheets}
               searchTerm={searchTerm}
               onSearchChange={setSearchTerm}
             />

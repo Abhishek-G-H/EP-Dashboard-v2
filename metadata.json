@@ -1,5 +1,5 @@
 {
-  "name": "Doc & Docx to Excel Converter",
+  "name": "Petronet MHB Limited EP Dashboard",
   "description": "Convert Word documents (.doc/.docx) with nested tables and metadata into formatted Excel spreadsheets (.xlsx, .csv).",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

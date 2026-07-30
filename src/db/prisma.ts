@@ -8,13 +8,6 @@ function getDatabaseUrl(): string {
       if (parsed.hostname && parsed.hostname.trim() !== '') {
         return envUrl;
       }
-      // Fix empty hostname in DATABASE_URL
-      const host = process.env.SQL_HOST?.trim() || 'localhost';
-      parsed.hostname = host;
-      if (!parsed.port) {
-        parsed.port = process.env.SQL_PORT?.trim() || '5432';
-      }
-      return parsed.toString();
     } catch {
       // Ignore parse failure and construct below
     }
@@ -25,6 +18,11 @@ function getDatabaseUrl(): string {
   const pass = process.env.SQL_PASSWORD || '';
   const db = process.env.SQL_DB_NAME?.trim() || 'postgres';
   const port = process.env.SQL_PORT?.trim() || '5432';
+
+  // Handle Cloud SQL / Postgres Unix domain socket paths
+  if (host.startsWith('/')) {
+    return `postgresql://${user}:${encodeURIComponent(pass)}@localhost/${db}?host=${encodeURIComponent(host)}`;
+  }
 
   return `postgresql://${user}:${encodeURIComponent(pass)}@${host}:${port}/${db}`;
 }

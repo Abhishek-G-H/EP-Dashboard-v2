@@ -1,8 +1,20 @@
+import { db } from './index';
+import { inspectionRecords } from './schema';
+import { sql } from 'drizzle-orm';
 import { SAMPLE_EARTHING_REPORT } from '../lib/sampleData';
 import { upsertInspectionRecords } from './inspectionRecords';
 
 export async function seedDatabaseIfEmptyOrNull() {
   try {
+    // Check if database already has any records
+    const countRes = await db.select({ count: sql<number>`count(*)` }).from(inspectionRecords);
+    const existingCount = Number(countRes[0]?.count || 0);
+
+    if (existingCount > 0) {
+      console.log(`[Seed] Database already contains ${existingCount} records. Skipping automatic sample data seed.`);
+      return;
+    }
+
     const recordsToSeed: any[] = [];
 
     // Helper to extract numeric value

@@ -8,6 +8,15 @@ export const users = pgTable('users', {
   createdAt: timestamp('created_at').defaultNow(),
 });
 
+// Define the 'admin_users' table for RBAC roles ('admin' | 'admin_user')
+export const adminUsers = pgTable('admin_users', {
+  id: serial('id').primaryKey(),
+  username: text('username').notNull().unique(), // e.g. abhishekgh@petronetmhbl.com
+  role: text('role').notNull().default('admin_user'), // 'admin' | 'admin_user'
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
 // Primary Inspection Records table with composite primary key (year, location, season, earth_pit_no)
 export const inspectionRecords = pgTable('inspection_records', {
   year: text('year').notNull(),

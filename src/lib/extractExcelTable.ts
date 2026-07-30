@@ -12,6 +12,8 @@ export interface ExcelTableExtractionResult {
   sheet: string;
   location: string | null;
   date: string | null;
+  season?: string;
+  year?: string;
   table: Record<string, string>[];
 }
 
@@ -45,12 +47,12 @@ function cellToString(v: Cell): string {
 }
 
 function isBlankRow(row: Cell[]): boolean {
-  if (!row || !Array.isArray(row)) return true;
+  if (!row) return true;
   return row.every((c) => cellToString(c) === '');
 }
 
 function countNonEmpty(row: Cell[]): number {
-  if (!row || !Array.isArray(row)) return 0;
+  if (!row) return 0;
   let n = 0;
   for (const c of row) if (cellToString(c) !== '') n++;
   return n;
@@ -88,7 +90,7 @@ function findLabeledValue(rows: Cell[][], label: string): { value: string | null
  *  at least minHeaderCells non-empty cells, immediately followed by at least
  *  one more non-blank row (so a lone label row isn't mistaken for a header). */
 function findHeaderRowIndex(rows: Cell[][], rowStart: number, minHeaderCells: number): number {
-  for (let i = rowStart; i < rows.length; i++) {
+  for (let i = Math.max(rowStart, 0); i < rows.length; i++) {
     if (!rows[i] || isBlankRow(rows[i])) continue;
     if (countNonEmpty(rows[i]) >= minHeaderCells && rows[i + 1] && !isBlankRow(rows[i + 1])) {
       return i;
@@ -129,30 +131,77 @@ export async function extractExcelTableWithMetadata(
 
     const locationMatch = findLabeledValue(rows, 'Location');
     const dateMatch = findLabeledValue(rows, 'Date');
+    const seasonMatch = findLabeledValue(rows, 'Season');
+    const yearMatch = findLabeledValue(rows, 'Year');
+
     const location = locationMatch.value;
     const date = dateMatch.value;
+    const season = seasonMatch.value || undefined;
+    const year = yearMatch.value || undefined;
 
     // Start looking for the table header only after the metadata block, so a
     // title/doc-number row above it is never mistaken for the header.
-    const searchFrom = Math.max(locationMatch.rowIndex, dateMatch.rowIndex) + 1;
-    const headerIdx = findHeaderRowIndex(rows, Math.max(searchFrom, 0), minHeaderCells);
+    const searchFrom = Math.max(
+      locationMatch.rowIndex,
+      dateMatch.rowIndex,
+      seasonMatch.rowIndex,
+      yearMatch.rowIndex
+    ) + 1;
+
+    let headerIdx = findHeaderRowIndex(rows, searchFrom, minHeaderCells);
+    if (headerIdx === -1 && minHeaderCells > 2) {
+      headerIdx = findHeaderRowIndex(rows, searchFrom, 2);
+    }
+    if (headerIdx === -1) {
+      headerIdx = findHeaderRowIndex(rows, 0, minHeaderCells);
+    }
+    if (headerIdx === -1) {
+      headerIdx = findHeaderRowIndex(rows, 0, 1);
+    }
+
     const table: Record<string, string>[] = [];
 
     if (headerIdx !== -1) {
-      const headers = rows[headerIdx].map((h) => cellToString(h));
+      const headerCounts: Record<string, number> = {};
+      const headers = rows[headerIdx].map((h, colIdx) => {
+        let key = cellToString(h);
+        if (!key) key = `col_${colIdx + 1}`;
+        if (headerCounts[key]) {
+          headerCounts[key]++;
+          return `${key} (${headerCounts[key]})`;
+        }
+        headerCounts[key] = 1;
+        return key;
+      });
+
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const headerNormStr = headers.map(norm).join('|');
+
       for (let i = headerIdx + 1; i < rows.length; i++) {
         if (!rows[i] || isBlankRow(rows[i])) break; // table ends at the first fully blank row
         const row = rows[i];
+
+        // Skip repeated header rows in the middle of data
+        const rowNormStr = row.map(c => norm(cellToString(c))).join('|');
+        if (rowNormStr === headerNormStr) continue;
+        const firstCell = norm(cellToString(row[0]));
+        if (firstCell.includes('earthpitno') || firstCell.includes('slno') || firstCell.includes('earthpit') || firstCell.includes('description')) {
+          const isHeaderLike = row.some(c => {
+            const cn = norm(cellToString(c));
+            return cn.includes('valueinohm') || cn.includes('externaldamage') || cn.includes('pitmarker');
+          });
+          if (isHeaderLike) continue;
+        }
+
         const record: Record<string, string> = {};
-        headers.forEach((h, colIdx) => {
-          const key = h && h.trim() ? h.trim() : `col_${colIdx + 1}`;
-          record[key] = cellToString(row[colIdx]);
+        headers.forEach((hKey, colIdx) => {
+          record[hKey] = cellToString(row[colIdx]);
         });
         table.push(record);
       }
     }
 
-    results.push({ sheet: sheetName, location, date, table });
+    results.push({ sheet: sheetName, location, date, season, year, table });
   }
 
   return results;

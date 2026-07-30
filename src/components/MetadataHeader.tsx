@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { MapPin, Calendar, CloudRain, Search, Edit2, Check, Wrench, FileCheck, UserCheck, ShieldCheck, CalendarDays } from 'lucide-react';
+import { MapPin, Calendar, CloudRain, Search, Edit2, Check, Wrench, FileCheck, UserCheck, ShieldCheck, CalendarDays, Sparkles } from 'lucide-react';
 import { WordTableExtractionResult, ALLOWED_LOCATIONS, normalizeLocation } from '../types';
 
 export function extractYearFromDate(dateStr: string | null | undefined): string {
@@ -32,6 +32,7 @@ interface MetadataHeaderProps {
     reviewedByDesignation?: string,
     year?: string
   ) => void;
+  onApplyToAllSheets?: (location: string, year: string, season: string) => void;
   searchTerm: string;
   onSearchChange: (term: string) => void;
 }
@@ -39,10 +40,12 @@ interface MetadataHeaderProps {
 export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
   data,
   onUpdateMetadata,
+  onApplyToAllSheets,
   searchTerm,
   onSearchChange,
 }) => {
   const [isEditingDate, setIsEditingDate] = useState(false);
+  const [applySuccess, setApplySuccess] = useState(false);
   const [locValue, setLocValue] = useState<string>(normalizeLocation(data.location));
   const [dateValue, setDateValue] = useState(data.date || '');
   const [yearValue, setYearValue] = useState<string>(data.year || extractYearFromDate(data.date));
@@ -103,6 +106,7 @@ export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
       );
     }
   }, [
+    data.activeSheetIndex,
     data.location,
     data.date,
     data.season,
@@ -299,6 +303,33 @@ export const MetadataHeader: React.FC<MetadataHeaderProps> = ({
 
   return (
     <div className="w-full glass-panel rounded-2xl p-5 sm:p-6 shadow-xl mb-6 space-y-5 border border-white/10">
+      {/* Active Sheet Banner in Multi-Sheet Mode */}
+      {data.sheets && data.sheets.length > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-indigo-950/60 border border-indigo-500/30 text-xs text-indigo-200 shadow-sm">
+          <div className="flex items-center space-x-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span>
+              Configuring Sheet: <strong className="text-white font-bold">{data.sheet || `Sheet ${(data.activeSheetIndex ?? 0) + 1}`}</strong>
+              <span className="opacity-75"> (Sheet {(data.activeSheetIndex ?? 0) + 1} of {data.sheets.length})</span>
+            </span>
+          </div>
+          {onApplyToAllSheets && (
+            <button
+              type="button"
+              onClick={() => {
+                onApplyToAllSheets(locValue, yearValue, seasonValue);
+                setApplySuccess(true);
+                setTimeout(() => setApplySuccess(false), 3000);
+              }}
+              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg transition-all border border-indigo-400/50 shadow-md flex items-center space-x-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <span>{applySuccess ? '✓ Applied to All Sheets!' : `Apply Location/Year/Season to All ${data.sheets.length} Sheets`}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Row 1: Location, Year, Season */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         {/* Location Card with Restricted Dropdown (Mandatory) */}

@@ -1,22 +1,24 @@
-/**
- * extractWordTable.ts
- *
- * Extract the data table from a .doc / .docx file, plus only its
- * "Location" and "Date" metadata fields (other labeled fields in the
- * document, e.g. Equipment/Permit No, are intentionally ignored).
- *
- * Input:  a File, Blob, or ArrayBuffer (works with an <input type="file">
- *         in the browser, a Node Buffer/Uint8Array, or raw bytes).
- * Output: { location, date, table } — table is an array of row objects
- *         keyed by the document's own table header.
- */
-
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
-import { WordTableExtractionResult, ExtractOptions, WordTableRow } from '../types';
+import { WordTableExtractionResult, WordTableRow } from '../types';
 import { extractYearFromDate } from '../components/MetadataHeader';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+export interface ExtractOptions {
+  /** Drop data rows that are identical to the header row — handles docs where
+   *  a header was retyped on every printed page instead of using Word's
+   *  repeat-header-row feature. Default: true. */
+  dedupeRepeatedHeaderRows?: boolean;
+  /** Path/name of the LibreOffice binary (only used for .doc input). Default: 'soffice'. */
+  sofficeBin?: string;
+  /** Which labeled metadata fields to pull out of the document body, matched
+   *  case-insensitively against the label text before its colon (e.g.
+   *  "Equipment No" matches a document line reading "Equipment No: ...").
+   *  A field not found in the document comes back as null.
+   *  Default: ['Location', 'Date', 'Equipment No', 'HOT Permit No']. */
+  fields?: string[];
+}
 
 export type WordFileInput = File | Blob | ArrayBuffer | Uint8Array;
 
@@ -111,7 +113,10 @@ async function convertDocBufferToDocxBuffer(buf: ArrayBuffer, sofficeBin: string
 function childElements(node: any, localName: string): any[] {
   const out: any[] = [];
   for (const child of Array.from(node.childNodes || []) as any[]) {
-    if (child.nodeType === 1 && (child.localName === localName || child.nodeName === localName || child.nodeName === `w:${localName}`)) {
+    if (
+      child.nodeType === 1 &&
+      (child.localName === localName || child.nodeName === localName || child.nodeName === `w:${localName}`)
+    ) {
       out.push(child);
     }
   }
@@ -172,7 +177,9 @@ function getGridSpan(tcNode: any): number {
   if (!tcPr) return 1;
   const gridSpan = firstChildElement(tcPr, 'gridSpan');
   if (!gridSpan) return 1;
-  const val = gridSpan.getAttributeNS ? gridSpan.getAttributeNS(W_NS, 'val') : gridSpan.getAttribute('w:val') || gridSpan.getAttribute('val');
+  const val = gridSpan.getAttributeNS
+    ? gridSpan.getAttributeNS(W_NS, 'val')
+    : gridSpan.getAttribute('w:val') || gridSpan.getAttribute('val');
   const n = parseInt(val || '1', 10);
   return Number.isFinite(n) && n > 0 ? n : 1;
 }
@@ -182,7 +189,9 @@ function getVMerge(tcNode: any): 'restart' | 'continue' | null {
   if (!tcPr) return null;
   const vMerge = firstChildElement(tcPr, 'vMerge');
   if (!vMerge) return null;
-  const val = vMerge.getAttributeNS ? vMerge.getAttributeNS(W_NS, 'val') : vMerge.getAttribute('w:val') || vMerge.getAttribute('val');
+  const val = vMerge.getAttributeNS
+    ? vMerge.getAttributeNS(W_NS, 'val')
+    : vMerge.getAttribute('w:val') || vMerge.getAttribute('val');
   return val === 'restart' ? 'restart' : 'continue';
 }
 
@@ -223,50 +232,79 @@ function tableToGrid(tblNode: any): string[][] {
   return grid;
 }
 
-/** Scans the document body's top-level paragraphs (outside any table) for
- *  "Location: ..." and "Date: ..." labeled lines. Only the first match of
- *  each is kept — other labels present in the document are ignored. */
-function extractLocationAndDate(docOrBody: any): { location: string | null; date: string | null } {
-  let location: string | null = null;
-  let date: string | null = null;
+/** Matches a run of 1-4 Title-Case-ish words immediately followed by a colon,
+ *  e.g. "Location:", "Equipment No:", "HOT Permit No:". Used to find every
+ *  label in a paragraph, including cases where two labels share one line
+ *  (e.g. "Equipment No: Sonel MRU-120 HOT Permit No: 731, ..."). */
+const LABEL_RE = /(?:^|\s)([A-Z][A-Za-z.]*(?:\s[A-Z][A-Za-z.]*){0,3})\s*:\s*/g;
 
-  const nodes: any[] = [];
-  if (docOrBody.getElementsByTagNameNS) {
-    const nsP = docOrBody.getElementsByTagNameNS(W_NS, 'p');
-    for (let i = 0; i < nsP.length; i++) nodes.push(nsP[i]);
+/** Scans one paragraph's text and returns every "Label: value" pair found in
+ *  it, splitting correctly even when multiple labels share the same line. */
+function extractLabelsFromText(text: string): Array<{ label: string; value: string }> {
+  const matches: Array<{ label: string; start: number; end: number }> = [];
+  let m: RegExpExecArray | null;
+  LABEL_RE.lastIndex = 0;
+  while ((m = LABEL_RE.exec(text)) !== null) {
+    matches.push({ label: m[1].trim(), start: m.index, end: m.index + m[0].length });
   }
-  if (nodes.length === 0 && docOrBody.getElementsByTagName) {
-    const tagP = docOrBody.getElementsByTagName('w:p');
-    for (let i = 0; i < tagP.length; i++) nodes.push(tagP[i]);
+
+  const pairs: Array<{ label: string; value: string }> = [];
+  for (let i = 0; i < matches.length; i++) {
+    const valueEnd = i + 1 < matches.length ? matches[i + 1].start : text.length;
+    const value = text.slice(matches[i].end, valueEnd).trim();
+    if (value) pairs.push({ label: matches[i].label, value });
   }
-  if (nodes.length === 0 && docOrBody.childNodes) {
-    for (const child of Array.from(docOrBody.childNodes || []) as any[]) {
+  return pairs;
+}
+
+/** Scans every paragraph in the document body and collects every
+ *  "Label: value" pair found anywhere in it (first occurrence of each label
+ *  wins). Returns the full set — callers filter down to the fields they want. */
+function extractAllLabeledFields(docOrBodyNode: any): Record<string, string> {
+  const metadata: Record<string, string> = {};
+
+  const pNodes: any[] = [];
+  if (docOrBodyNode.getElementsByTagNameNS) {
+    const nsP = docOrBodyNode.getElementsByTagNameNS(W_NS, 'p');
+    for (let i = 0; i < nsP.length; i++) pNodes.push(nsP[i]);
+  }
+  if (pNodes.length === 0 && docOrBodyNode.getElementsByTagName) {
+    const tagP = docOrBodyNode.getElementsByTagName('w:p');
+    for (let i = 0; i < tagP.length; i++) pNodes.push(tagP[i]);
+  }
+  if (pNodes.length === 0 && docOrBodyNode.childNodes) {
+    for (const child of Array.from(docOrBodyNode.childNodes || []) as any[]) {
       if (child.nodeType === 1 && (child.localName === 'p' || child.nodeName === 'w:p')) {
-        nodes.push(child);
+        pNodes.push(child);
       }
     }
   }
 
-  for (const p of nodes) {
-    const text = paragraphText(p);
+  for (const child of pNodes) {
+    const text = paragraphText(child);
     if (!text) continue;
 
-    if (location === null) {
-      const m = text.match(/(?:inspection\s+|site\s+)?location\s*[:\-\=]?\s*([A-Za-z0-9_\-\s\(\)]+)/i);
-      if (m && m[1].trim() && !m[1].toLowerCase().includes('date') && !m[1].toLowerCase().includes('inspection')) {
-        location = m[1].trim();
-      }
+    for (const { label, value } of extractLabelsFromText(text)) {
+      if (!(label in metadata)) metadata[label] = value;
     }
-    if (date === null) {
-      const m = text.match(/(?:date\s*\(?s?\)?|date\s+of\s+inspection)\s*[:\-\=]?\s*([0-9\.,/\-\s\&\w]+)/i);
-      if (m && m[1].trim() && /\d/.test(m[1])) {
-        date = m[1].trim();
-      }
-    }
-    if (location !== null && date !== null) break;
   }
 
-  return { location, date };
+  return metadata;
+}
+
+/** Picks the requested fields out of the full metadata set, matching field
+ *  names case-insensitively and ignoring a trailing period/colon (so
+ *  "equipment no" matches a document label of "Equipment No." or "Equipment No:"). */
+function pickFields(all: Record<string, string>, fields: string[]): Record<string, string | null> {
+  const normalize = (s: string) => s.trim().replace(/[.:]+$/, '').toLowerCase();
+  const byNormalized = new Map<string, string>();
+  for (const [label, value] of Object.entries(all)) byNormalized.set(normalize(label), value);
+
+  const picked: Record<string, string | null> = {};
+  for (const field of fields) {
+    picked[field] = byNormalized.get(normalize(field)) ?? null;
+  }
+  return picked;
 }
 
 export function parseTextFallbackTableSegments(text: string): WordTableRow[] {
@@ -364,7 +402,12 @@ function extractDocBinaryFallback(buf: ArrayBuffer, fileName: string): WordTable
 
   let location: string | null = null;
   const locMatch = text.match(/(?:inspection\s+|site\s+)?location\s*[:\-\=]?\s*([A-Za-z0-9_\-\s\(\)]+)/i);
-  if (locMatch && locMatch[1].trim() && !locMatch[1].toLowerCase().includes('date') && !locMatch[1].toLowerCase().includes('inspection')) {
+  if (
+    locMatch &&
+    locMatch[1].trim() &&
+    !locMatch[1].toLowerCase().includes('date') &&
+    !locMatch[1].toLowerCase().includes('inspection')
+  ) {
     location = locMatch[1].trim();
   }
 
@@ -377,6 +420,12 @@ function extractDocBinaryFallback(buf: ArrayBuffer, fileName: string): WordTable
   const table = parseTextFallbackTableSegments(text);
 
   return {
+    metadata: {
+      Location: location,
+      Date: date,
+      'Equipment No': null,
+      'HOT Permit No': null,
+    },
     location,
     date,
     table,
@@ -403,13 +452,17 @@ export async function extractTableWithMetadata(
   input: WordFileInput,
   options: ExtractOptions = {}
 ): Promise<WordTableExtractionResult> {
-  const { dedupeRepeatedHeaderRows = true, sofficeBin = 'soffice' } = options;
+  const {
+    dedupeRepeatedHeaderRows = true,
+    sofficeBin = 'soffice',
+    fields = ['Location', 'Date', 'Equipment No', 'HOT Permit No'],
+  } = options;
 
   let buf = await toArrayBuffer(input);
   let format = detectFormat(buf);
 
   if (format === 'doc') {
-    // If running in browser and soffice isn't available, check if server API endpoint is available
+    // Browser client fallback if running in browser environment
     if (!isNode() && typeof window !== 'undefined') {
       try {
         const formData = new FormData();
@@ -427,9 +480,17 @@ export async function extractTableWithMetadata(
           if (rawText.trim() && !rawText.trim().startsWith('<')) {
             const json = JSON.parse(rawText);
             if (json.table && Array.isArray(json.table) && json.table.length > 0) {
+              const loc = json.location || null;
+              const dt = json.date || null;
               return {
-                location: json.location || null,
-                date: json.date || null,
+                metadata: {
+                  Location: loc,
+                  Date: dt,
+                  'Equipment No': json.equipmentNo || null,
+                  'HOT Permit No': json.permitNo || null,
+                },
+                location: loc,
+                date: dt,
                 table: json.table,
                 fileName,
                 fileSize: buf.byteLength,
@@ -448,9 +509,8 @@ export async function extractTableWithMetadata(
       buf = await convertDocBufferToDocxBuffer(buf, sofficeBin);
       format = 'docx';
     } catch {
-      // Quietly fallback to direct binary text extraction if LibreOffice / soffice is not installed
-      const fallbackResult = extractDocBinaryFallback(buf, (input as File)?.name || 'document.doc');
-      return fallbackResult;
+      // Quietly fallback to direct binary text extraction if LibreOffice is not installed
+      return extractDocBinaryFallback(buf, (input as File)?.name || 'document.doc');
     }
   }
 
@@ -470,7 +530,8 @@ export async function extractTableWithMetadata(
   }).parseFromString(xml, 'text/xml');
 
   const body = doc.getElementsByTagNameNS ? doc.getElementsByTagNameNS(W_NS, 'body')[0] : doc;
-  let { location, date } = extractLocationAndDate(body || doc);
+  const allFields = extractAllLabeledFields(body || doc);
+  const metadata = pickFields(allFields, fields);
 
   let tblNodes: any[] = [];
   if (doc.getElementsByTagNameNS) {
@@ -493,36 +554,22 @@ export async function extractTableWithMetadata(
     const grid = tableToGrid(tblNode);
     if (!grid.length) continue;
 
-    // Check if table contains metadata
-    grid.forEach((row) => {
-      row.forEach((cell, colIdx) => {
-        const text = cell.trim();
-        if (/^location\s*[:\-\=]?/i.test(text) && colIdx + 1 < row.length) {
-          if (!location) {
-            const val = row[colIdx + 1].trim();
-            if (val) location = val;
-          }
-        }
-        if (/^date\s*[:\-\=]?/i.test(text) && colIdx + 1 < row.length) {
-          if (!date) {
-            const val = row[colIdx + 1].trim();
-            if (val) date = val;
-          }
-        }
-      });
-    });
-
-    // Skip small metadata title tables (e.g. 1-2 rows & 1-2 cols)
-    if (grid.length <= 2 && grid[0].length <= 2) {
-      continue;
-    }
-
     const headers = grid[0];
     let dataRows = grid.slice(1);
 
     if (dedupeRepeatedHeaderRows) {
-      const headerKey = headers.join('\u0001');
-      dataRows = dataRows.filter((r) => r.join('\u0001') !== headerKey);
+      const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const headerNormStr = headers.map(norm).join('|');
+      dataRows = dataRows.filter((r) => {
+        const rowNormStr = r.map(norm).join('|');
+        if (rowNormStr === headerNormStr) return false;
+        const firstCell = norm(r[0] || '');
+        if (firstCell.includes('earthpitno') || firstCell.includes('slno') || firstCell.includes('earthpit') || firstCell.includes('description')) {
+          const isHeaderLike = r.some(c => norm(c).includes('valueinohm') || norm(c).includes('externaldamage') || norm(c).includes('pitmarker'));
+          if (isHeaderLike) return false;
+        }
+        return true;
+      });
     }
 
     if (sharedHeaders === null || sharedHeaders.join('\u0001') === headers.join('\u0001')) {
@@ -539,11 +586,18 @@ export async function extractTableWithMetadata(
   }
 
   const fileName = (input as File).name || 'document.docx';
+  const loc = metadata['Location'] ?? metadata['location'] ?? null;
+  const dt = metadata['Date'] ?? metadata['date'] ?? null;
+  const eq = metadata['Equipment No'] ?? metadata['Equipment'] ?? undefined;
+  const pm = metadata['HOT Permit No'] ?? metadata['Permit No'] ?? undefined;
 
   return {
-    location,
-    date,
-    year: extractYearFromDate(date),
+    metadata,
+    location: loc,
+    date: dt,
+    equipmentNo: eq || undefined,
+    permitNo: pm || undefined,
+    year: extractYearFromDate(dt),
     table: combinedRecords,
     fileName,
     fileSize: buf.byteLength,

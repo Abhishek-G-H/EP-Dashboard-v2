@@ -230,18 +230,6 @@ export const FileUpload: React.FC<FileUploadProps> = ({
                 <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
                 <span>Browse File</span>
               </span>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onLoadSample();
-                }}
-                className="px-5 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/30 text-xs sm:text-sm font-medium rounded-xl transition-all inline-flex items-center space-x-2 shadow-md"
-              >
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                <span>Load Sample Report</span>
-              </button>
             </div>
           </div>
         )}
