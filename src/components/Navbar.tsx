@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileSpreadsheet, Download, RefreshCw, Sparkles, Database, Loader2, FileText, ArrowLeftRight, LogOut, UserCheck, Shield, Users } from 'lucide-react';
+import { FileSpreadsheet, Download, RefreshCw, Sparkles, Database, Loader2, FileText, ArrowLeftRight, LogOut, UserCheck, Shield, Users, Sun } from 'lucide-react';
 import { WordTableExtractionResult } from '../types';
 import { User } from 'firebase/auth';
 
@@ -7,8 +7,8 @@ export type UserRole = 'viewer' | 'admin_user' | 'admin';
 
 interface NavbarProps {
   currentResult: WordTableExtractionResult | null;
-  activeTab: 'extractor' | 'db' | 'crud' | 'users';
-  onTabChange: (tab: 'extractor' | 'db' | 'crud' | 'users') => void;
+  activeTab: 'extractor' | 'db' | 'crud' | 'users' | 'solar';
+  onTabChange: (tab: 'extractor' | 'db' | 'crud' | 'users' | 'solar') => void;
   onLoadSample: () => void;
   onOpenExport: () => void;
   onSaveToDb: () => void;
@@ -48,7 +48,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
           <div>
             <div className="flex items-center space-x-2">
-              <h1 className="text-lg font-bold text-slate-100 tracking-tight">EP dashboard</h1>
+              <h1 className="text-lg font-bold text-slate-100 tracking-tight">Dashboard</h1>
               <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider">
                 v2.0 DB
               </span>
@@ -72,6 +72,19 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <ArrowLeftRight className="w-3.5 h-3.5 text-emerald-300" />
             <span>DB Comparison</span>
+          </button>
+
+          {/* Solar Data (Visible to ALL roles) */}
+          <button
+            onClick={() => onTabChange('solar')}
+            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              activeTab === 'solar'
+                ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Sun className="w-3.5 h-3.5 text-amber-300" />
+            <span>Solar Data</span>
           </button>
 
           {/* Doc Extractor (Visible to admin_user & admin) */}

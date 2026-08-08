@@ -201,6 +201,54 @@ async function startServer() {
     }
   });
 
+  // Studer Portal Location Authentication Credentials DB Endpoints
+  app.get('/api/admin/studer-locations', async (req, res) => {
+    try {
+      const { getAllStuderLocationCredentials } = await import('./src/db/userAuthStore.ts');
+      const list = await getAllStuderLocationCredentials();
+      return res.json({ status: 'success', locations: list });
+    } catch (err: any) {
+      console.error('API GET /api/admin/studer-locations error:', err);
+      return res.status(500).json({ error: 'Failed to fetch Studer location credentials from Admin DB' });
+    }
+  });
+
+  app.post('/api/admin/studer-locations', dbMutationLimiter, async (req, res) => {
+    try {
+      const { station, email, password } = req.body || {};
+      if (!station || !email || !password) {
+        return res.status(400).json({ error: 'Location/Station code, email, and password are required' });
+      }
+
+      const { saveStuderLocationCredential } = await import('./src/db/userAuthStore.ts');
+      const saved = await saveStuderLocationCredential(station, email, password);
+      return res.json({
+        status: 'success',
+        location: saved,
+        message: `Studer Portal credentials for location ${saved.station} successfully saved in Admin DB`,
+      });
+    } catch (err: any) {
+      console.error('API POST /api/admin/studer-locations error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to save Studer location credentials' });
+    }
+  });
+
+  app.delete('/api/admin/studer-locations/:id', dbMutationLimiter, async (req, res) => {
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (isNaN(id)) {
+        return res.status(400).json({ error: 'Invalid location credential ID' });
+      }
+
+      const { deleteStuderLocationCredential } = await import('./src/db/userAuthStore.ts');
+      await deleteStuderLocationCredential(id);
+      return res.json({ status: 'success', message: 'Location credential deleted successfully' });
+    } catch (err: any) {
+      console.error('API DELETE /api/admin/studer-locations error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to delete Studer location credentials' });
+    }
+  });
+
   // Cloud SQL Records Endpoints
   app.get('/api/records/options', optionalAuth, async (req: AuthRequest, res) => {
     try {
@@ -534,6 +582,346 @@ ${docContent}`;
       return res.status(500).json({
         error: err.message || 'Failed to parse document.',
       });
+    }
+  });
+
+  // Helper function to authenticate with Studer Portal and extract session cookies
+  async function loginStuderPortal(email?: string, password?: string): Promise<string> {
+    const userEmail = (email && email.trim()) ? email.trim() : 'rajasekaran@petronetmhbl.com';
+    const userPassword = (password && password.trim()) ? password.trim() : 'Admin@123';
+
+    const params = new URLSearchParams();
+    params.append('Email', userEmail);
+    params.append('Password', userPassword);
+    params.append('SessionActive', 'false');
+
+    const response = await fetch('https://portal.studer-innotec.com/User/Login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+      },
+      body: params.toString(),
+      redirect: 'manual',
+    });
+
+    let rawCookies: string[] = [];
+    if (typeof (response.headers as any).getSetCookie === 'function') {
+      rawCookies = (response.headers as any).getSetCookie();
+    } else {
+      const header = response.headers.get('set-cookie');
+      if (header) rawCookies = [header];
+    }
+
+    if (!rawCookies || rawCookies.length === 0) {
+      throw new Error('No authentication cookies received from Studer Portal. Please verify your email and password.');
+    }
+
+    const cookiePairs: string[] = [];
+    for (const c of rawCookies) {
+      const firstPart = c.split(';')[0];
+      if (firstPart && firstPart.includes('=')) {
+        cookiePairs.push(firstPart.trim());
+      }
+    }
+
+    let cookieHeader = cookiePairs.join('; ');
+    if (!cookieHeader.includes('studerGdpr')) {
+      cookieHeader += '; studerGdpr=1';
+    }
+
+    if (!cookieHeader.includes('.ASPXAUTH')) {
+      throw new Error('Authentication failed on Studer Portal: Invalid email or password.');
+    }
+
+    // Initialize installation context in ASP.NET session
+    try {
+      await fetch('https://portal.studer-innotec.com/Installation/Select/15581', {
+        method: 'GET',
+        headers: {
+          'Cookie': cookieHeader,
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+        },
+        redirect: 'manual',
+      });
+
+      await fetch('https://portal.studer-innotec.com/Datalog/Index', {
+        method: 'GET',
+        headers: {
+          'Cookie': cookieHeader,
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+        },
+        redirect: 'manual',
+      });
+    } catch (selErr) {
+      console.warn('Installation selection warning:', selErr);
+    }
+
+    return cookieHeader;
+  }
+
+  // Dedicated Studer Login Endpoint
+  app.post('/api/studer/login', async (req, res) => {
+    try {
+      const { getStuderPortalCredentials } = await import('./src/db/userAuthStore.ts');
+      const dbCreds = await getStuderPortalCredentials();
+      const email = req.body?.email || dbCreds.email;
+      const password = req.body?.password || dbCreds.password;
+
+      const sessionCookie = await loginStuderPortal(email, password);
+      return res.json({
+        status: 'success',
+        sessionCookie,
+        message: 'Successfully authenticated with Studer Innotec Portal',
+      });
+    } catch (err: any) {
+      console.error('API /api/studer/login error:', err);
+      return res.status(401).json({ error: err.message || 'Failed to authenticate with Studer portal' });
+    }
+  });
+
+  // Studer Portal Solar Data API Proxy Endpoint
+  app.all('/api/studer/solar', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const query = req.query || {};
+
+      let startDateStr = body.startDate || query.startDate || '2026-06-01';
+      let endDateStr = body.endDate || query.endDate || '2026-06-30';
+
+      let startUnix = Math.floor(new Date(`${startDateStr}T00:00:00Z`).getTime() / 1000);
+      let endUnix = Math.floor(new Date(`${endDateStr}T23:59:00Z`).getTime() / 1000);
+
+      if (isNaN(startUnix)) startUnix = 1780272000;
+      if (isNaN(endUnix)) endUnix = 1782863940;
+
+      const requestedStation = body.station || body.installationId || query.station || query.installationId || 'SV-05';
+
+      // Fetch location-specific credentials from Admin DB
+      const { getStuderCredentialsByStation } = await import('./src/db/userAuthStore.ts');
+      const locCreds = await getStuderCredentialsByStation(requestedStation);
+
+      const email = body.email || query.email || locCreds.email;
+      const password = body.password || query.password || locCreds.password;
+
+      let activeCookie = body.sessionCookie || query.sessionCookie;
+
+      // Automatically authenticate with location-specific DB credentials if no explicit sessionCookie is provided
+      if (!activeCookie) {
+        try {
+          activeCookie = await loginStuderPortal(email, password);
+        } catch (authErr: any) {
+          console.warn(`Authentication for station ${requestedStation} with email ${email} failed, trying default fallback:`, authErr.message);
+          activeCookie = await loginStuderPortal('rajasekaran@petronetmhbl.com', 'Admin@123');
+        }
+      }
+
+      // Station / Installation Selection Mapping
+      const stationMap: Record<string, string> = {
+        'SV-01': '15545',
+        'SV-1': '15545',
+        'SV-02': '15578',
+        'SV-2': '15578',
+        'SV-03': '15540',
+        'SV-3': '15540',
+        'SV-04': '14099',
+        'SV-4': '14099',
+        'SV-05': '15581',
+        'SV-5': '15581',
+        'SV-06': '15534',
+        'SV-6': '15534',
+        'SV-07': '15538',
+        'SV-7': '15538',
+        'SV-08': '15543',
+        'SV-8': '15543',
+        'SV-09': '12712',
+        'SV-9': '12712',
+        'SV-10': '14114',
+        'SV10': '14114',
+        '15545': '15545',
+        '15578': '15578',
+        '15540': '15540',
+        '14099': '14099',
+        '15581': '15581',
+        '15534': '15534',
+        '15538': '15538',
+        '15543': '15543',
+        '12712': '12712',
+        '14114': '14114',
+      };
+      const cleanRequestedStation = (requestedStation || 'SV-05').toUpperCase();
+      const targetInstallationId = stationMap[requestedStation] || stationMap[cleanRequestedStation] || '15540';
+
+      // Ensure target installation is selected in ASP.NET session state
+      try {
+        await fetch(`https://portal.studer-innotec.com/Installation/Select/${targetInstallationId}`, {
+          method: 'GET',
+          headers: {
+            'Cookie': activeCookie,
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+          },
+          redirect: 'manual',
+        });
+      } catch (e) {
+        // Continue to SetRangeDate
+      }
+
+      // Step 1: Set Date Range on Studer portal
+      let setRangeRes = await fetch('https://portal.studer-innotec.com/Datalog/SetRangeDate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          'Cookie': activeCookie,
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+        },
+        body: JSON.stringify({
+          StartDate: startUnix,
+          EndDate: endUnix,
+        }),
+      });
+
+      // If session expired, retry once with fresh login
+      if (!setRangeRes.ok) {
+        console.warn(`Studer Portal SetRangeDate failed (${setRangeRes.status}). Attempting fresh login...`);
+        activeCookie = await loginStuderPortal(email, password);
+        setRangeRes = await fetch('https://portal.studer-innotec.com/Datalog/SetRangeDate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Cookie': activeCookie,
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+          },
+          body: JSON.stringify({
+            StartDate: startUnix,
+            EndDate: endUnix,
+          }),
+        });
+      }
+
+      if (!setRangeRes.ok) {
+        throw new Error(`Studer Portal SetRangeDate HTTP ${setRangeRes.status}`);
+      }
+
+      // Step 2: Fetch System Energy Analytics
+      let getDataRes = await fetch('https://portal.studer-innotec.com/Datalog/GetXtSysEA', {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json, text/plain, */*',
+          'X-Requested-With': 'XMLHttpRequest',
+          'Cookie': activeCookie,
+          'Referer': 'https://portal.studer-innotec.com/Datalog/Index',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+        },
+      });
+
+      let rawText = await getDataRes.text();
+
+      // If portal returned HTML (error page / redirect) or non-200, re-login and try again
+      if (!getDataRes.ok || rawText.trim().startsWith('<')) {
+        activeCookie = await loginStuderPortal(email, password);
+
+        // Re-select target installation
+        try {
+          await fetch(`https://portal.studer-innotec.com/Installation/Select/${targetInstallationId}`, {
+            method: 'GET',
+            headers: {
+              'Cookie': activeCookie,
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+            },
+            redirect: 'manual',
+          });
+        } catch (e) {
+          // ignore
+        }
+
+        // Re-apply range date
+        await fetch('https://portal.studer-innotec.com/Datalog/SetRangeDate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Cookie': activeCookie,
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+          },
+          body: JSON.stringify({
+            StartDate: startUnix,
+            EndDate: endUnix,
+          }),
+        });
+
+        getDataRes = await fetch('https://portal.studer-innotec.com/Datalog/GetXtSysEA', {
+          method: 'GET',
+          headers: {
+            'Accept': 'application/json, text/plain, */*',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Cookie': activeCookie,
+            'Referer': 'https://portal.studer-innotec.com/Datalog/Index',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+          },
+        });
+
+        rawText = await getDataRes.text();
+      }
+
+      if (!getDataRes.ok || rawText.trim().startsWith('<')) {
+        throw new Error('Studer portal returned an invalid HTML error response. Please check account credentials.');
+      }
+
+      let parsedData: any;
+      try {
+        const rawJsonString = JSON.parse(rawText);
+        parsedData = typeof rawJsonString === 'string' ? JSON.parse(rawJsonString) : rawJsonString;
+      } catch (jsonErr: any) {
+        throw new Error('Failed to parse solar data JSON from Studer portal.');
+      }
+
+      // Extract specific solar values from series
+      const seriesList = parsedData.series || [];
+
+      let eAllSolar: number | null = null;
+      let eAllConsumer: number | null = null;
+      let eAllSrcConsumed: number | null = null;
+      let solarCoveragePercent: number | null = null;
+      let dateRangeText = '';
+      let daysText = '';
+
+      for (const item of seriesList) {
+        if (item.userRef === 'text-e-solar' || item.name === 'eAllSolar') {
+          eAllSolar = item.points?.[0]?.y ?? null;
+        } else if (item.userRef === 'text-e-consumer' || item.name === 'eAllConsumer') {
+          eAllConsumer = item.points?.[0]?.y ?? null;
+        } else if (item.userRef === 'text-e-src' || item.name === 'eAllSrcConsumed') {
+          eAllSrcConsumed = item.points?.[0]?.y ?? null;
+        } else if (item.userRef === 'Solar coverage') {
+          solarCoveragePercent = item.points?.[0]?.y ?? null;
+        } else if (item.userRef === 'text-e-dates') {
+          dateRangeText = item.name || '';
+        } else if (item.userRef === 'text-e-days') {
+          daysText = item.name || '';
+        }
+      }
+
+      return res.json({
+        status: 'success',
+        sessionCookie: activeCookie,
+        data: {
+          station: requestedStation,
+          installationId: targetInstallationId,
+          eAllSolar,
+          eAllConsumer,
+          eAllSrcConsumed,
+          solarCoveragePercent,
+          dateRangeText,
+          daysText,
+          timestamp: new Date().toISOString(),
+          series: seriesList,
+        },
+      });
+    } catch (err: any) {
+      console.error('API /api/studer/solar error:', err);
+      return res.status(500).json({ error: err.message || 'Failed to fetch solar data from Studer portal' });
     }
   });
 

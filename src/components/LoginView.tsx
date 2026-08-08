@@ -73,7 +73,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="min-h-[88vh] flex items-center justify-center py-10 px-4 sm:px-6 lg:px-8 mesh-bg font-sans antialiased">
+    <div className="min-h-screen flex items-center justify-center py-10 px-4 sm:px-6 lg:px-8 mesh-bg font-sans antialiased">
       <div className="max-w-md w-full space-y-6">
         {/* Header Branding */}
         <div className="text-center space-y-3">
@@ -82,7 +82,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
           </div>
           <div>
             <h1 className="text-2xl font-black tracking-tight text-white drop-shadow-sm">
-              Petronet MHB Limited EP dashboard
+              Petronet MHB Limited Dashboard
             </h1>
             <p className="text-xs text-slate-400 mt-1">
               Authorized Access Only

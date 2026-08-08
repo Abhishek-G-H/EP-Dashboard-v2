@@ -10,6 +10,7 @@ import { RawJsonView } from './components/RawJsonView';
 import { DbComparisonView } from './components/DbComparisonView';
 import { DbCrudView } from './components/DbCrudView';
 import { AdminUsersView } from './components/AdminUsersView';
+import { SolarDashboardView } from './components/SolarDashboardView';
 import { LoginView } from './components/LoginView';
 import { SAMPLE_EARTHING_REPORT } from './lib/sampleData';
 import { WordTableExtractionResult, WordTableRow, ALLOWED_LOCATIONS } from './types';
@@ -43,7 +44,7 @@ export default function App() {
   const [userRole, setUserRole] = useState<UserRole>('viewer');
   const [roleLoading, setRoleLoading] = useState<boolean>(false);
 
-  const [activeTab, setActiveTab] = useState<'extractor' | 'db' | 'crud' | 'users'>('db');
+  const [activeTab, setActiveTab] = useState<'extractor' | 'db' | 'crud' | 'users' | 'solar'>('db');
   const [currentResult, setCurrentResult] = useState<WordTableExtractionResult | null>(null);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
@@ -552,12 +553,16 @@ export default function App() {
       {/* Main App Canvas */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {/* Role-based view guards */}
-        {userRole === 'viewer' || activeTab === 'db' ? (
+        {activeTab === 'solar' ? (
+          <SolarDashboardView />
+        ) : activeTab === 'db' ? (
           <DbComparisonView />
         ) : activeTab === 'users' && userRole === 'admin' ? (
           <AdminUsersView currentUserEmail={currentUser.email || ''} />
         ) : activeTab === 'crud' && userRole !== 'viewer' ? (
           <DbCrudView />
+        ) : userRole === 'viewer' ? (
+          <DbComparisonView />
         ) : (
           <>
               {/* Upload Zone */}

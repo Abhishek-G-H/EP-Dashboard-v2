@@ -15,6 +15,13 @@ import {
   Shield,
   User,
   Info,
+  Sun,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Save,
+  Database,
+  Lock,
 } from 'lucide-react';
 
 export interface AdminUser {
@@ -23,6 +30,14 @@ export interface AdminUser {
   role: 'admin' | 'admin_user';
   createdAt: string | null;
   updatedAt: string | null;
+}
+
+export interface StuderLocationCred {
+  id: number;
+  station: string;
+  email: string;
+  password: string;
+  updatedAt: string;
 }
 
 interface AdminUsersViewProps {
@@ -37,7 +52,7 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
 
-  // Modal / Form state
+  // Modal / Form state for Admin Users
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
   const [formUsername, setFormUsername] = useState<string>('');
@@ -45,9 +60,24 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
   const [formRole, setFormRole] = useState<'admin' | 'admin_user'>('admin_user');
   const [saving, setSaving] = useState<boolean>(false);
 
-  // Delete confirmation
+  // Delete confirmation for Admin Users
   const [deletingUser, setDeletingUser] = useState<AdminUser | null>(null);
   const [deleting, setDeleting] = useState<boolean>(false);
+
+  // Studer Location Credentials State
+  const [studerLocations, setStuderLocations] = useState<StuderLocationCred[]>([]);
+  const [loadingStuderLocs, setLoadingStuderLocs] = useState<boolean>(false);
+  const [savingStuderLoc, setSavingStuderLoc] = useState<boolean>(false);
+  const [deletingStuderLocId, setDeletingStuderLocId] = useState<number | null>(null);
+  const [visiblePasswords, setVisiblePasswords] = useState<Record<number, boolean>>({});
+  const [studerLocStatusMsg, setStuderLocStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Modal State for Studer Location Credential Add/Edit
+  const [isLocModalOpen, setIsLocModalOpen] = useState<boolean>(false);
+  const [editingLoc, setEditingLoc] = useState<StuderLocationCred | null>(null);
+  const [formLocStation, setFormLocStation] = useState<string>('SV-05');
+  const [formLocEmail, setFormLocEmail] = useState<string>('');
+  const [formLocPassword, setFormLocPassword] = useState<string>('');
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -71,9 +101,102 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
     }
   };
 
+  const fetchStuderLocations = async () => {
+    setLoadingStuderLocs(true);
+    try {
+      const res = await fetch('/api/admin/studer-locations');
+      const data = await res.json();
+      if (data.status === 'success' && Array.isArray(data.locations)) {
+        setStuderLocations(data.locations);
+      }
+    } catch (err: any) {
+      console.error('Failed to load Studer location credentials:', err);
+    } finally {
+      setLoadingStuderLocs(false);
+    }
+  };
+
   useEffect(() => {
     fetchUsers();
+    fetchStuderLocations();
   }, []);
+
+  const togglePasswordVisibility = (id: number) => {
+    setVisiblePasswords((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleOpenAddLocModal = () => {
+    setEditingLoc(null);
+    setFormLocStation('SV-05');
+    setFormLocEmail('rajasekaran@petronetmhbl.com');
+    setFormLocPassword('Admin@123');
+    setIsLocModalOpen(true);
+  };
+
+  const handleOpenEditLocModal = (loc: StuderLocationCred) => {
+    setEditingLoc(loc);
+    setFormLocStation(loc.station);
+    setFormLocEmail(loc.email);
+    setFormLocPassword(loc.password);
+    setIsLocModalOpen(true);
+  };
+
+  const handleSaveLocationCred = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formLocStation.trim() || !formLocEmail.trim() || !formLocPassword.trim()) {
+      setStuderLocStatusMsg({ type: 'error', text: 'All fields (Station, Email, Password) are required.' });
+      return;
+    }
+
+    setSavingStuderLoc(true);
+    setStuderLocStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin/studer-locations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          station: formLocStation.trim().toUpperCase(),
+          email: formLocEmail.trim(),
+          password: formLocPassword.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.status === 'success') {
+        setStuderLocStatusMsg({
+          type: 'success',
+          text: `Studer Portal credentials for ${formLocStation.trim().toUpperCase()} saved successfully!`,
+        });
+        setIsLocModalOpen(false);
+        fetchStuderLocations();
+      } else {
+        throw new Error(data.error || 'Failed to save location credentials');
+      }
+    } catch (err: any) {
+      setStuderLocStatusMsg({ type: 'error', text: err.message || 'Error saving location credentials' });
+    } finally {
+      setSavingStuderLoc(false);
+    }
+  };
+
+  const handleDeleteLocationCred = async (id: number, stationName: string) => {
+    if (!confirm(`Are you sure you want to delete Studer credentials for ${stationName}?`)) return;
+
+    setDeletingStuderLocId(id);
+    try {
+      const res = await fetch(`/api/admin/studer-locations/${id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (res.ok && data.status === 'success') {
+        setStuderLocStatusMsg({ type: 'success', text: `Credentials for ${stationName} deleted.` });
+        fetchStuderLocations();
+      } else {
+        throw new Error(data.error || 'Failed to delete location credential');
+      }
+    } catch (err: any) {
+      setStuderLocStatusMsg({ type: 'error', text: err.message || 'Error deleting location credential' });
+    } finally {
+      setDeletingStuderLocId(null);
+    }
+  };
 
   const handleOpenAddModal = () => {
     setEditingUser(null);
@@ -256,6 +379,151 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
             <div className="text-2xl font-bold text-white mt-0.5">All Other Domain Users</div>
             <div className="text-xs text-slate-400 mt-0.5">Restricted to DB Comparison view</div>
           </div>
+        </div>
+      </div>
+
+      {/* Studer Portal Location Authentication Credentials Table */}
+      <div className="bg-slate-900/90 backdrop-blur-xl rounded-xl border border-slate-800 p-6 shadow-2xl space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-amber-500/10 text-amber-400 border border-amber-500/20 rounded-xl">
+              <Sun className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+                <span>Studer Portal Location Credentials</span>
+                <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-500/20 text-amber-300 rounded-full border border-amber-500/30 flex items-center gap-1">
+                  <Database className="w-3 h-3" />
+                  <span>Admin DB Stored</span>
+                </span>
+              </h2>
+              <p className="text-slate-400 text-xs mt-0.5">
+                Centralized location-specific Studer Portal login credentials stored in PostgreSQL database (<span className="font-mono text-indigo-300">studer_location_credentials</span>). When solar data is requested for a selected station (e.g. SV-05, SV-06, SV-07), backend automatically fetches credentials for that station to authenticate.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={fetchStuderLocations}
+              disabled={loadingStuderLocs}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingStuderLocs ? 'animate-spin text-amber-400' : ''}`} />
+              <span>Reload DB</span>
+            </button>
+            <button
+              onClick={handleOpenAddLocModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-slate-900 bg-amber-400 hover:bg-amber-300 rounded-lg transition-all shadow-md shadow-amber-400/20"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>+ Add Location Credential</span>
+            </button>
+          </div>
+        </div>
+
+        {studerLocStatusMsg && (
+          <div
+            className={`p-3.5 rounded-lg border text-xs flex items-center justify-between ${
+              studerLocStatusMsg.type === 'success'
+                ? 'bg-emerald-950/80 border-emerald-800 text-emerald-200'
+                : 'bg-rose-950/80 border-rose-800 text-rose-200'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {studerLocStatusMsg.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              )}
+              <span>{studerLocStatusMsg.text}</span>
+            </div>
+            <button onClick={() => setStuderLocStatusMsg(null)} className="opacity-70 hover:opacity-100">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Location Credentials Table */}
+        <div className="overflow-x-auto border border-slate-800 rounded-lg bg-slate-950/40">
+          <table className="w-full text-left text-xs text-slate-300">
+            <thead className="bg-slate-900/80 border-b border-slate-800 text-slate-400 uppercase tracking-wider font-semibold">
+              <tr>
+                <th className="px-4 py-3">Location / Station</th>
+                <th className="px-4 py-3">Studer Portal User Email / ID</th>
+                <th className="px-4 py-3">Studer Portal Password</th>
+                <th className="px-4 py-3">Last Updated</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60 font-medium">
+              {studerLocations.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                    No location credentials configured in Admin DB yet.
+                  </td>
+                </tr>
+              ) : (
+                studerLocations.map((loc) => {
+                  const isVisible = !!visiblePasswords[loc.id];
+                  return (
+                    <tr key={loc.id} className="hover:bg-slate-800/40 transition-colors">
+                      <td className="px-4 py-3">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold bg-amber-500/10 text-amber-300 border border-amber-500/30 rounded-lg">
+                          <Sun className="w-3.5 h-3.5 text-amber-400" />
+                          <span>{loc.station}</span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-200">
+                        {loc.email}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-slate-300">
+                            {isVisible ? loc.password : '••••••••••••'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => togglePasswordVisibility(loc.id)}
+                            className="p-1 text-slate-400 hover:text-slate-200 transition-colors"
+                            title={isVisible ? 'Hide password' : 'Show password'}
+                          >
+                            {isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-400 text-[11px] font-mono">
+                        {new Date(loc.updatedAt).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            onClick={() => handleOpenEditLocModal(loc)}
+                            className="p-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 rounded-lg transition-colors"
+                            title="Edit Location Credentials"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteLocationCred(loc.id, loc.station)}
+                            disabled={deletingStuderLocId === loc.id}
+                            className="p-1.5 bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 border border-rose-800/50 rounded-lg transition-colors disabled:opacity-50"
+                            title="Delete Location Credentials"
+                          >
+                            {deletingStuderLocId === loc.id ? (
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -517,6 +785,93 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
                 <span>Remove Access</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Location Credential Modal */}
+      {isLocModalOpen && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 z-50">
+          <div className="bg-slate-900 rounded-xl shadow-2xl border border-slate-800 max-w-md w-full overflow-hidden text-slate-100">
+            <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/80">
+              <div className="flex items-center gap-2 text-amber-400 font-semibold">
+                <Sun className="w-5 h-5 text-amber-400" />
+                <span>{editingLoc ? 'Edit Location Credentials' : 'Add Location Credentials'}</span>
+              </div>
+              <button onClick={() => setIsLocModalOpen(false)} className="text-slate-400 hover:text-slate-200">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveLocationCred} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                  Location / Station Code
+                </label>
+                <select
+                  value={formLocStation}
+                  onChange={(e) => setFormLocStation(e.target.value)}
+                  className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value="SV-05">SV-05</option>
+                  <option value="SV-06">SV-06</option>
+                  <option value="SV-07">SV-07</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                  Studer Portal User Email / ID
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={formLocEmail}
+                  onChange={(e) => setFormLocEmail(e.target.value)}
+                  placeholder="e.g. rajasekaran@petronetmhbl.com"
+                  className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 font-mono placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                  Studer Portal Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={formLocPassword}
+                  onChange={(e) => setFormLocPassword(e.target.value)}
+                  placeholder="Enter portal password"
+                  className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 font-mono placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div className="bg-amber-950/30 p-3 rounded-lg border border-amber-800/40 text-xs text-amber-200/90 flex items-start gap-2">
+                <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  When solar data is requested for station <strong className="text-amber-300 font-mono">{formLocStation}</strong>, the backend will automatically authenticate with these credentials to fetch solar data.
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsLocModalOpen(false)}
+                  className="px-4 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800 rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingStuderLoc}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-slate-900 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors disabled:opacity-50 shadow-md"
+                >
+                  {savingStuderLoc && <RefreshCw className="w-4 h-4 animate-spin text-slate-900" />}
+                  <span>Save Location Credentials</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

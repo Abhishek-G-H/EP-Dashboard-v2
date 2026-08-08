@@ -44,3 +44,13 @@ export const inspectionRecords = pgTable('inspection_records', {
     pk: primaryKey({ columns: [table.year, table.location, table.season, table.earthPitNo] }),
   };
 });
+
+// Studer Portal Location-based Authentication Credentials Table
+export const studerLocationCredentials = pgTable('studer_location_credentials', {
+  id: serial('id').primaryKey(),
+  station: text('station').notNull().unique(),
+  email: text('email').notNull(),
+  password: text('password').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
