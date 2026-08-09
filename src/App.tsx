@@ -910,13 +910,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-white/10 py-6 glass-panel text-center text-xs text-slate-400">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <p className="font-medium text-slate-300">Word & Excel Table Extractor to Spreadsheet Converter</p>
-          <p className="text-slate-400">Extracts grid spans, merged cells, multi-sheet workbooks, Location & Date fields accurately.</p>
-        </div>
-      </footer>
+
 
       {/* Export Modal */}
       {currentResult && (

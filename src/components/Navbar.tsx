@@ -49,13 +49,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div>
             <div className="flex items-center space-x-2">
               <h1 className="text-lg font-bold text-slate-100 tracking-tight">Dashboard</h1>
-              <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wider">
-                v2.0 DB
-              </span>
             </div>
-            <p className="text-xs text-slate-300 hidden md:block">
-              Extract Word tables & compare Pre vs Post Monsoon records
-            </p>
           </div>
         </div>
 

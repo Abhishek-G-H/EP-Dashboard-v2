@@ -1,6 +1,6 @@
 {
   "name": "Petronet MHB Limited Dashboard",
-  "description": "Convert Word documents (.doc/.docx) with nested tables and metadata into formatted Excel spreadsheets (.xlsx, .csv).",
+  "description": "Studer Innotec solar portal monitoring for SV-3, SV-4, SV-05, SV-06, and SV-07 stations, document table extraction, and database management.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

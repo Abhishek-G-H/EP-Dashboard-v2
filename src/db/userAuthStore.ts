@@ -44,14 +44,16 @@ export interface StuderLocationCredential {
 }
 
 let inMemoryStuderLocations: StuderLocationCredential[] = [
-  { id: 1, station: 'SV-01', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
-  { id: 2, station: 'SV-02', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
-  { id: 3, station: 'SV-03', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
-  { id: 4, station: 'SV-04', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
+  { id: 1, station: 'SV-01', email: 'ee.mlr@petronetmhbl.com', password: 'Solar@123', updatedAt: new Date().toISOString() },
+  { id: 2, station: 'SV-02', email: 'ee.mlr@petronetmhbl.com', password: 'Solar@123', updatedAt: new Date().toISOString() },
+  { id: 3, station: 'SV-03', email: 'lokeshsanil@petronetmhbl.com', password: 'Studerneriya@123#', updatedAt: new Date().toISOString() },
+  { id: 4, station: 'SV-04', email: 'lokeshsanil@petronetmhbl.com', password: 'Studerneriya@123#', updatedAt: new Date().toISOString() },
   { id: 5, station: 'SV-05', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
   { id: 6, station: 'SV-06', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
   { id: 7, station: 'SV-07', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
-  { id: 8, station: 'SV-10', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
+  { id: 8, station: 'SV-08', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123', updatedAt: new Date().toISOString() },
+  { id: 9, station: 'SV-09', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123', updatedAt: new Date().toISOString() },
+  { id: 10, station: 'SV-10', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123', updatedAt: new Date().toISOString() },
 ];
 
 let inMemoryStuderCreds = {
@@ -104,21 +106,23 @@ export async function initUserAuthStore(): Promise<void> {
 
     // Ensure default station credentials exist in PostgreSQL
     const defaultStations = [
-      { station: 'SV-01', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
-      { station: 'SV-02', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
-      { station: 'SV-03', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
-      { station: 'SV-04', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
+      { station: 'SV-01', email: 'ee.mlr@petronetmhbl.com', pass: 'Solar@123' },
+      { station: 'SV-02', email: 'ee.mlr@petronetmhbl.com', pass: 'Solar@123' },
+      { station: 'SV-03', email: 'lokeshsanil@petronetmhbl.com', pass: 'Studerneriya@123#' },
+      { station: 'SV-04', email: 'lokeshsanil@petronetmhbl.com', pass: 'Studerneriya@123#' },
       { station: 'SV-05', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
       { station: 'SV-06', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
       { station: 'SV-07', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
-      { station: 'SV-10', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
+      { station: 'SV-08', email: 'ee.dkn@petronetmhbl.com', pass: 'Petronet@123' },
+      { station: 'SV-09', email: 'ee.dkn@petronetmhbl.com', pass: 'Petronet@123' },
+      { station: 'SV-10', email: 'ee.dkn@petronetmhbl.com', pass: 'Petronet@123' },
     ];
 
     for (const st of defaultStations) {
       await db.execute(sql`
         INSERT INTO studer_location_credentials (station, email, password, updated_at)
         VALUES (${st.station}, ${st.email}, ${st.pass}, NOW())
-        ON CONFLICT (station) DO NOTHING;
+        ON CONFLICT (station) DO UPDATE SET email = EXCLUDED.email, password = EXCLUDED.password, updated_at = NOW();
       `);
     }
 
@@ -357,13 +361,16 @@ export async function getAllStuderLocationCredentials(): Promise<StuderLocationC
 export async function getStuderCredentialsByStation(station: string): Promise<{ station: string; email: string; password: string }> {
   await initUserAuthStore();
 
-  const cleanStation = (station || 'SV-05').trim().toUpperCase();
+  let cleanStation = (station || 'SV-03').trim().toUpperCase();
+  if (/^SV-\d$/.test(cleanStation)) {
+    cleanStation = cleanStation.replace('SV-', 'SV-0');
+  }
 
   if (dbAvailable) {
     try {
       const res = await db.execute(sql`
         SELECT station, email, password FROM studer_location_credentials
-        WHERE UPPER(station) = ${cleanStation}
+        WHERE UPPER(station) = ${cleanStation} OR UPPER(station) = ${station.trim().toUpperCase()}
         LIMIT 1;
       `);
       const rows = (res.rows || []) as any[];
@@ -379,7 +386,7 @@ export async function getStuderCredentialsByStation(station: string): Promise<{ 
     }
   }
 
-  const match = inMemoryStuderLocations.find((item) => item.station.toUpperCase() === cleanStation);
+  const match = inMemoryStuderLocations.find((item) => item.station.toUpperCase() === cleanStation || item.station.toUpperCase() === station.trim().toUpperCase());
   if (match) {
     return { station: match.station, email: match.email, password: match.password };
   }

@@ -586,9 +586,9 @@ ${docContent}`;
   });
 
   // Helper function to authenticate with Studer Portal and extract session cookies
-  async function loginStuderPortal(email?: string, password?: string): Promise<string> {
-    const userEmail = (email && email.trim()) ? email.trim() : 'rajasekaran@petronetmhbl.com';
-    const userPassword = (password && password.trim()) ? password.trim() : 'Admin@123';
+  async function loginStuderPortal(email?: string, password?: string, installationId?: string): Promise<string> {
+    const userEmail = (email && email.trim()) ? email.trim() : 'lokeshsanil@petronetmhbl.com';
+    const userPassword = (password && password.trim()) ? password.trim() : 'Studerneriya@123#';
 
     const params = new URLSearchParams();
     params.append('Email', userEmail);
@@ -636,14 +636,16 @@ ${docContent}`;
 
     // Initialize installation context in ASP.NET session
     try {
-      await fetch('https://portal.studer-innotec.com/Installation/Select/15581', {
-        method: 'GET',
-        headers: {
-          'Cookie': cookieHeader,
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
-        },
-        redirect: 'manual',
-      });
+      if (installationId) {
+        await fetch(`https://portal.studer-innotec.com/Installation/Select/${installationId}`, {
+          method: 'GET',
+          headers: {
+            'Cookie': cookieHeader,
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+          },
+          redirect: 'manual',
+        });
+      }
 
       await fetch('https://portal.studer-innotec.com/Datalog/Index', {
         method: 'GET',
@@ -695,26 +697,7 @@ ${docContent}`;
       if (isNaN(startUnix)) startUnix = 1780272000;
       if (isNaN(endUnix)) endUnix = 1782863940;
 
-      const requestedStation = body.station || body.installationId || query.station || query.installationId || 'SV-05';
-
-      // Fetch location-specific credentials from Admin DB
-      const { getStuderCredentialsByStation } = await import('./src/db/userAuthStore.ts');
-      const locCreds = await getStuderCredentialsByStation(requestedStation);
-
-      const email = body.email || query.email || locCreds.email;
-      const password = body.password || query.password || locCreds.password;
-
-      let activeCookie = body.sessionCookie || query.sessionCookie;
-
-      // Automatically authenticate with location-specific DB credentials if no explicit sessionCookie is provided
-      if (!activeCookie) {
-        try {
-          activeCookie = await loginStuderPortal(email, password);
-        } catch (authErr: any) {
-          console.warn(`Authentication for station ${requestedStation} with email ${email} failed, trying default fallback:`, authErr.message);
-          activeCookie = await loginStuderPortal('rajasekaran@petronetmhbl.com', 'Admin@123');
-        }
-      }
+      const requestedStation = body.station || body.installationId || query.station || query.installationId || 'SV-03';
 
       // Station / Installation Selection Mapping
       const stationMap: Record<string, string> = {
@@ -737,7 +720,6 @@ ${docContent}`;
         'SV-09': '12712',
         'SV-9': '12712',
         'SV-10': '14114',
-        'SV10': '14114',
         '15545': '15545',
         '15578': '15578',
         '15540': '15540',
@@ -749,21 +731,30 @@ ${docContent}`;
         '12712': '12712',
         '14114': '14114',
       };
-      const cleanRequestedStation = (requestedStation || 'SV-05').toUpperCase();
-      const targetInstallationId = stationMap[requestedStation] || stationMap[cleanRequestedStation] || '15540';
+      const targetInstallationId = stationMap[requestedStation.toUpperCase()] || stationMap[requestedStation] || '15540';
 
-      // Ensure target installation is selected in ASP.NET session state
+      // Step 1: Fetch location-specific credentials from Studer Portal Location Credentials table
+      const { getStuderCredentialsByStation } = await import('./src/db/userAuthStore.ts');
+      const locCreds = await getStuderCredentialsByStation(requestedStation);
+
+      const email = (body.useCustomCredentials && body.email) ? body.email : locCreds.email;
+      const password = (body.useCustomCredentials && body.password) ? body.password : locCreds.password;
+
+      // Obtain a fresh session ID for the location credentials freshly on every request
+      let activeCookie: string;
       try {
-        await fetch(`https://portal.studer-innotec.com/Installation/Select/${targetInstallationId}`, {
-          method: 'GET',
-          headers: {
-            'Cookie': activeCookie,
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
-          },
-          redirect: 'manual',
-        });
-      } catch (e) {
-        // Continue to SetRangeDate
+        activeCookie = await loginStuderPortal(email, password, targetInstallationId);
+      } catch (authErr: any) {
+        console.warn(`Authentication for station ${requestedStation} with email ${email} failed, trying admin/station fallbacks:`, authErr.message);
+        try {
+          activeCookie = await loginStuderPortal('rajasekaran@petronetmhbl.com', 'Admin@123', targetInstallationId);
+        } catch (fbErr1: any) {
+          try {
+            activeCookie = await loginStuderPortal('ee.dkn@petronetmhbl.com', 'Petronet@123', targetInstallationId);
+          } catch (fbErr2: any) {
+            activeCookie = await loginStuderPortal('ee.mlr@petronetmhbl.com', 'Solar@123', targetInstallationId);
+          }
+        }
       }
 
       // Step 1: Set Date Range on Studer portal
@@ -784,7 +775,7 @@ ${docContent}`;
       // If session expired, retry once with fresh login
       if (!setRangeRes.ok) {
         console.warn(`Studer Portal SetRangeDate failed (${setRangeRes.status}). Attempting fresh login...`);
-        activeCookie = await loginStuderPortal(email, password);
+        activeCookie = await loginStuderPortal(email, password, targetInstallationId);
         setRangeRes = await fetch('https://portal.studer-innotec.com/Datalog/SetRangeDate', {
           method: 'POST',
           headers: {
@@ -804,7 +795,7 @@ ${docContent}`;
         throw new Error(`Studer Portal SetRangeDate HTTP ${setRangeRes.status}`);
       }
 
-      // Step 2: Fetch System Energy Analytics
+      // Step 2: Fetch System Energy Analytics Summary (GetXtSysEA)
       let getDataRes = await fetch('https://portal.studer-innotec.com/Datalog/GetXtSysEA', {
         method: 'GET',
         headers: {
@@ -818,9 +809,32 @@ ${docContent}`;
 
       let rawText = await getDataRes.text();
 
+      // Fetch System Daily Energy time series (GetXtSysE) for bar charts
+      let dailySeriesList: any[] = [];
+      try {
+        const getDailyRes = await fetch('https://portal.studer-innotec.com/Datalog/GetXtSysE', {
+          method: 'GET',
+          headers: {
+            'Accept': 'application/json, text/plain, */*',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Cookie': activeCookie,
+            'Referer': 'https://portal.studer-innotec.com/Datalog/Index',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+          },
+        });
+        if (getDailyRes.ok) {
+          const dailyRawText = await getDailyRes.text();
+          const parsedDailyStr = JSON.parse(dailyRawText);
+          const parsedDaily = typeof parsedDailyStr === 'string' ? JSON.parse(parsedDailyStr) : parsedDailyStr;
+          dailySeriesList = parsedDaily.series || [];
+        }
+      } catch (err) {
+        console.warn('Failed to fetch GetXtSysE daily series:', err);
+      }
+
       // If portal returned HTML (error page / redirect) or non-200, re-login and try again
       if (!getDataRes.ok || rawText.trim().startsWith('<')) {
-        activeCookie = await loginStuderPortal(email, password);
+        activeCookie = await loginStuderPortal(email, password, targetInstallationId);
 
         // Re-select target installation
         try {
@@ -907,8 +921,6 @@ ${docContent}`;
         status: 'success',
         sessionCookie: activeCookie,
         data: {
-          station: requestedStation,
-          installationId: targetInstallationId,
           eAllSolar,
           eAllConsumer,
           eAllSrcConsumed,
@@ -917,6 +929,7 @@ ${docContent}`;
           daysText,
           timestamp: new Date().toISOString(),
           series: seriesList,
+          dailySeries: dailySeriesList,
         },
       });
     } catch (err: any) {

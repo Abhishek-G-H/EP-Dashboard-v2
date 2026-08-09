@@ -813,6 +813,8 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
                   onChange={(e) => setFormLocStation(e.target.value)}
                   className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
                 >
+                  <option value="SV-03">SV-03</option>
+                  <option value="SV-04">SV-04</option>
                   <option value="SV-05">SV-05</option>
                   <option value="SV-06">SV-06</option>
                   <option value="SV-07">SV-07</option>

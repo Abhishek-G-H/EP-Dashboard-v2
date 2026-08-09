@@ -8,18 +8,13 @@ import {
   Copy,
   Check,
   Code2,
-  Lock,
-  ChevronDown,
-  ChevronUp,
-  FileSpreadsheet,
-  Download,
   Terminal,
-  ExternalLink,
   ShieldAlert,
   Info,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { StuderSolarCoverageCard } from './StuderSolarCoverageCard';
+import { SystemDailyEnergyChart, DailySeriesItem } from './SystemDailyEnergyChart';
+import { StuderWidgetSkeleton } from './StuderWidgetSkeleton';
 
 interface SolarDataResponse {
   eAllSolar: number | null;
@@ -35,28 +30,26 @@ interface SolarDataResponse {
     unit: string;
     points: Array<{ x: string; y: number }>;
   }>;
+  dailySeries?: DailySeriesItem[];
 }
 
 export const SolarDashboardView: React.FC = () => {
   // Station Selection
-  const [station, setStation] = useState<string>('SV-10');
+  const [station, setStation] = useState<string>('SV-03');
 
   // Default date range: June 2026 (2026-06-01 to 2026-06-30)
   const [startDate, setStartDate] = useState<string>('2026-06-01');
   const [endDate, setEndDate] = useState<string>('2026-06-30');
 
   // Studer Portal Authentication Credentials
-  const [email, setEmail] = useState<string>('rajasekaran@petronetmhbl.com');
-  const [password, setPassword] = useState<string>('Admin@123');
+  const [email, setEmail] = useState<string>('lokeshsanil@petronetmhbl.com');
+  const [password, setPassword] = useState<string>('Studerneriya@123#');
   const [loggingIn, setLoggingIn] = useState<boolean>(false);
   const [loginStatus, setLoginStatus] = useState<string | null>(null);
 
-  // Session cookie input (pre-populated with active session cookie for SV-01 / SV-02 / SV-03 / SV-04 / SV-10)
-  const [sessionCookie, setSessionCookie] = useState<string>(
-    'ASP.NET_SessionId=0udgq4qdmjydahdplhqc011q; ARRAffinity=9b55f43041093c57fdd3e72dc615b3724e30074039132b6a6e5e9180dd46d55b; ARRAffinitySameSite=9b55f43041093c57fdd3e72dc615b3724e30074039132b6a6e5e9180dd46d55b; _gid=GA1.2.810987645.1786185354; .ASPXAUTH=1EFB918ED5EE50E7B03F672E90040A1539495C7E7E833AA2190304834F0F5EF0EDC63316AE26D2A6413AC1E129313B2B03B5BE464C7DC6C51F0ED0E4533920786BD65CF0AB647F494272ED183C73D5E85F6562AB0BEF3BDABB3794C302BC5EE593A80C0C44533624FCBB28CF278BA6EB4B142707893507A5D5853F0ED8FD981D; _ga_BN9TXT73G5=GS2.1.s1786190619$o2$g1$t1786191724$j60$l0$h0; _ga=GA1.2.1346456516.1786185354'
-  );
+  // Session cookie input (pre-populated with active session cookie)
+  const [sessionCookie, setSessionCookie] = useState<string>('');
 
-  const [showCookieSettings, setShowCookieSettings] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [data, setData] = useState<SolarDataResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +74,7 @@ export const SolarDashboardView: React.FC = () => {
     };
 
     loadStoredCredentials();
-    fetchSolarData('2026-06-01', '2026-06-30', 'SV-10');
+    fetchSolarData('2026-06-01', '2026-06-30', 'SV-03');
   }, []);
 
   // Fetch solar data from server proxy
@@ -99,9 +92,6 @@ export const SolarDashboardView: React.FC = () => {
           startDate: start,
           endDate: end,
           station: activeStation,
-          email,
-          password,
-          sessionCookie: sessionCookie || undefined,
         }),
       });
 
@@ -204,23 +194,6 @@ export const SolarDashboardView: React.FC = () => {
     fetchSolarData(start, end);
   };
 
-  const exportExcel = () => {
-    if (!data) return;
-    const exportRows = [
-      { Metric: 'Solar Energy Generated (eAllSolar)', Value: data.eAllSolar ?? 'N/A', Unit: 'kWh' },
-      { Metric: 'Total Energy Consumed (eAllConsumer)', Value: data.eAllConsumer ?? 'N/A', Unit: 'kWh' },
-      { Metric: 'Grid / Source Consumed (eAllSrcConsumed)', Value: data.eAllSrcConsumed ?? 'N/A', Unit: 'kWh' },
-      { Metric: 'Solar Coverage', Value: data.solarCoveragePercent ?? 'N/A', Unit: '%' },
-      { Metric: 'Date Range', Value: data.dateRangeText, Unit: '' },
-      { Metric: 'Days Inspected', Value: data.daysText, Unit: '' },
-    ];
-
-    const worksheet = XLSX.utils.json_to_sheet(exportRows);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Solar_Report');
-    XLSX.writeFile(workbook, `Petronet_Solar_Report_${startDate}_to_${endDate}.xlsx`);
-  };
-
   const getJsSnippet = () => {
     return `// Call your website's backend server proxy endpoint with email & password or sessionCookie
 const response = await fetch('/api/studer/solar', {
@@ -229,7 +202,7 @@ const response = await fetch('/api/studer/solar', {
     'Content-Type': 'application/json'
   },
   body: JSON.stringify({
-    station: '${station}',      // 'SV-03' (#15540), 'SV-04' (#14099), 'SV-05' (#15581), 'SV-06' (#15534), or 'SV-07' (#15538)
+    station: '${station}',      // 'SV-05' (#15581), 'SV-06' (#15534), or 'SV-07' (#15538)
     email: '${email}',
     password: '${password}',
     startDate: '${startDate}', // YYYY-MM-DD
@@ -294,28 +267,26 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
                 <Zap className="w-3.5 h-3.5 text-amber-400" />
                 <span>Station</span>
               </label>
-              <div>
-                <select
-                  value={station}
-                  onChange={(e) => {
-                    const newStation = e.target.value;
-                    setStation(newStation);
-                    fetchSolarData(startDate, endDate, newStation);
-                  }}
-                  className="bg-slate-900/90 border border-slate-700 focus:border-amber-500 text-amber-300 text-xs font-semibold rounded-xl px-3 py-2.5 outline-none transition-all cursor-pointer"
-                >
-                  <option value="SV-01">SV-01</option>
-                  <option value="SV-02">SV-02</option>
-                  <option value="SV-03">SV-03</option>
-                  <option value="SV-04">SV-04</option>
-                  <option value="SV-05">SV-05</option>
-                  <option value="SV-06">SV-06</option>
-                  <option value="SV-07">SV-07</option>
-                  <option value="SV-08">SV-08</option>
-                  <option value="SV-09">SV-09</option>
-                  <option value="SV-10">SV-10</option>
-                </select>
-              </div>
+              <select
+                value={station}
+                onChange={(e) => {
+                  const newStation = e.target.value;
+                  setStation(newStation);
+                  fetchSolarData(startDate, endDate, newStation);
+                }}
+                className="bg-slate-900/90 border border-slate-700 focus:border-amber-500 text-amber-300 text-xs font-semibold rounded-xl px-3 py-2.5 outline-none transition-all cursor-pointer"
+              >
+                <option value="SV-01">SV-01 (Petronet Station SV-01)</option>
+                <option value="SV-02">SV-02 (Petronet Station SV-02)</option>
+                <option value="SV-03">SV-03 (Petronet Station SV-03)</option>
+                <option value="SV-04">SV-04 (Petronet Station SV-04)</option>
+                <option value="SV-05">SV-05 (Petronet Station SV-05)</option>
+                <option value="SV-06">SV-06 (Petronet Station SV-06)</option>
+                <option value="SV-07">SV-07 (Petronet Station SV-07)</option>
+                <option value="SV-08">SV-08 (Petronet Station SV-08)</option>
+                <option value="SV-09">SV-09 (Petronet Station SV-09)</option>
+                <option value="SV-10">SV-10 (Petronet Station SV-10)</option>
+              </select>
             </div>
 
             <div>
@@ -375,70 +346,16 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
           </div>
 
           <div className="flex flex-wrap items-center space-x-2">
-            {data && (
-              <button
-                type="button"
-                onClick={exportExcel}
-                className="flex items-center space-x-1.5 px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-md transition-all border border-emerald-400/30"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Export Solar Data</span>
-              </button>
-            )}
-
-            <a
-              href="https://portal.studer-innotec.com/Datalog/Index"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center space-x-1.5 px-3 py-2.5 glass-button text-slate-200 text-xs font-semibold rounded-xl transition-all"
-            >
-              <span>Open Portal</span>
-              <ExternalLink className="w-3.5 h-3.5 opacity-70" />
-            </a>
-
-            <button
-              type="button"
-              onClick={() => setShowCookieSettings(!showCookieSettings)}
-              className="p-2.5 glass-button text-slate-300 hover:text-white rounded-xl text-xs font-semibold transition-all flex items-center space-x-1.5"
-              title="Configure Session Cookies"
-            >
-              <Lock className="w-3.5 h-3.5 text-indigo-400" />
-              <span className="hidden sm:inline">Portal Session</span>
-              {showCookieSettings ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
-
             <button
               type="submit"
               disabled={loading}
-              className="flex items-center space-x-2 px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 disabled:opacity-60 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-orange-500/20 transition-all"
+              className="flex items-center space-x-2 px-5 py-2.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 disabled:opacity-60 text-slate-950 font-bold text-xs rounded-xl shadow-lg shadow-orange-500/20 transition-all cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               <span>{loading ? 'Fetching...' : 'Fetch Solar Data'}</span>
             </button>
           </div>
         </form>
-
-        {/* Collapsible Session Cookie Drawer */}
-        {showCookieSettings && (
-          <div className="pt-3 border-t border-white/10 space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-200 flex items-center space-x-1.5">
-                <Lock className="w-3.5 h-3.5 text-amber-400" />
-                <span>Studer Portal Cookie Header (.ASPXAUTH / Session ID)</span>
-              </label>
-              <span className="text-[10px] text-slate-400 font-mono">
-                Uses active default session if unchanged
-              </span>
-            </div>
-            <textarea
-              rows={2}
-              value={sessionCookie}
-              onChange={(e) => setSessionCookie(e.target.value)}
-              className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/60 text-slate-300 text-[11px] font-mono rounded-xl p-2.5 outline-none transition-all"
-              placeholder="ASP.NET_SessionId=...; .ASPXAUTH=..."
-            />
-          </div>
-        )}
       </div>
 
       {/* Error Alert */}
@@ -454,8 +371,11 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
         </div>
       )}
 
+      {/* Skeleton Loading State */}
+      {loading && <StuderWidgetSkeleton stationName={station} />}
+
       {/* Main Metric Cards & Studer Portal Widget */}
-      {data && (
+      {!loading && data && (
         <div className="space-y-6">
           {/* Studer Portal Format Pie Chart & Energy Overview Widget */}
           <StuderSolarCoverageCard
@@ -466,6 +386,13 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
             dateRangeText={data.dateRangeText}
             daysText={data.daysText}
             stationName={station}
+          />
+
+          {/* System Daily Energy Bar Chart (GetXtSysE) */}
+          <SystemDailyEnergyChart
+            dailySeries={data.dailySeries}
+            stationName={station}
+            dateRangeText={data.dateRangeText}
           />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
