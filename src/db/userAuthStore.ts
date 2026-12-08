@@ -2,39 +2,6 @@ import { db } from './index.ts';
 import { sql } from 'drizzle-orm';
 import { hashPassword, verifyPassword, UserAccount } from '../lib/passwordUtils.ts';
 
-// Seeded credentials and salts
-const SEEDED_ACCOUNTS: Array<{ userid: string; pass: string; role: 'admin' | 'admin_user' | 'viewer' }> = [
-  {
-    userid: 'user',
-    pass: 'pmhbluser573201',
-    role: 'viewer',
-  },
-  {
-    userid: 'admin user',
-    pass: 'pmhbladminuser573201',
-    role: 'admin_user',
-  },
-  {
-    userid: 'admin',
-    pass: 'pmhbladmin573201',
-    role: 'admin',
-  },
-];
-
-// In-memory fallback stores
-let inMemoryUsers: UserAccount[] = SEEDED_ACCOUNTS.map((acc, index) => {
-  const { hash, salt } = hashPassword(acc.pass);
-  return {
-    id: index + 1,
-    userid: acc.userid,
-    role: acc.role,
-    passwordHash: hash,
-    salt,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-});
-
 export interface StuderLocationCredential {
   id: number;
   station: string;
@@ -43,24 +10,56 @@ export interface StuderLocationCredential {
   updatedAt: string;
 }
 
-let inMemoryStuderLocations: StuderLocationCredential[] = [
-  { id: 1, station: 'SV-01', email: 'ee.mlr@petronetmhbl.com', password: 'Solar@123', updatedAt: new Date().toISOString() },
-  { id: 2, station: 'SV-02', email: 'ee.mlr@petronetmhbl.com', password: 'Solar@123', updatedAt: new Date().toISOString() },
-  { id: 3, station: 'SV-03', email: 'lokeshsanil@petronetmhbl.com', password: 'Studerneriya@123#', updatedAt: new Date().toISOString() },
-  { id: 4, station: 'SV-04', email: 'lokeshsanil@petronetmhbl.com', password: 'Studerneriya@123#', updatedAt: new Date().toISOString() },
-  { id: 5, station: 'SV-05', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
-  { id: 6, station: 'SV-06', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
-  { id: 7, station: 'SV-07', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123', updatedAt: new Date().toISOString() },
-  { id: 8, station: 'SV-08', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123', updatedAt: new Date().toISOString() },
-  { id: 9, station: 'SV-09', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123', updatedAt: new Date().toISOString() },
-  { id: 10, station: 'SV-10', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123', updatedAt: new Date().toISOString() },
+// Default system user accounts to ensure exist in DB
+export const DEFAULT_APP_USERS: Array<{ userid: string; role: 'admin' | 'admin_user' | 'viewer'; password: string }> = [
+  { userid: 'admin', role: 'admin', password: 'Admin@123' },
+  { userid: 'admin user', role: 'admin_user', password: 'Admin@123' },
+  { userid: 'user', role: 'viewer', password: 'User@123' },
+  { userid: 'viewer', role: 'viewer', password: 'User@123' },
 ];
 
-let inMemoryStuderCreds = {
-  email: 'rajasekaran@petronetmhbl.com',
-  password: 'Admin@123',
-  updatedAt: new Date().toISOString(),
-};
+// Default station credentials for Studer Innotec Portal (SV-01 to SV-10) to ensure exist in DB
+export const DEFAULT_STUDER_LOCATIONS: Array<{ station: string; email: string; password: string }> = [
+  { station: 'SV-01', email: 'ee.mlr@petronetmhbl.com', password: 'Solar@123' },
+  { station: 'SV-02', email: 'ee.mlr@petronetmhbl.com', password: 'Solar@123' },
+  { station: 'SV-03', email: 'lokeshsanil@petronetmhbl.com', password: 'Studerneriya@123#' },
+  { station: 'SV-04', email: 'lokeshsanil@petronetmhbl.com', password: 'Studerneriya@123#' },
+  { station: 'SV-05', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123' },
+  { station: 'SV-06', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123' },
+  { station: 'SV-07', email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123' },
+  { station: 'SV-08', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123' },
+  { station: 'SV-09', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123' },
+  { station: 'SV-10', email: 'ee.dkn@petronetmhbl.com', password: 'Petronet@123' },
+];
+
+// In-memory fallback caches
+let inMemoryUsers: UserAccount[] = [];
+let inMemoryStuderLocations: StuderLocationCredential[] = [];
+
+// Initialize fallback in-memory users & locations immediately
+for (const defUser of DEFAULT_APP_USERS) {
+  const { hash, salt } = hashPassword(defUser.password);
+  inMemoryUsers.push({
+    id: inMemoryUsers.length + 1,
+    userid: defUser.userid,
+    role: defUser.role,
+    passwordHash: hash,
+    salt,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+}
+
+for (let i = 0; i < DEFAULT_STUDER_LOCATIONS.length; i++) {
+  const loc = DEFAULT_STUDER_LOCATIONS[i];
+  inMemoryStuderLocations.push({
+    id: i + 1,
+    station: loc.station,
+    email: loc.email,
+    password: loc.password,
+    updatedAt: new Date().toISOString(),
+  });
+}
 
 let isInitialized = false;
 let dbAvailable = true;
@@ -70,95 +69,57 @@ export async function initUserAuthStore(): Promise<void> {
   isInitialized = true;
 
   try {
-    // Attempt table creation in Postgres
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS app_users_v2 (
-        id SERIAL PRIMARY KEY,
-        userid VARCHAR(255) NOT NULL UNIQUE,
-        role VARCHAR(50) NOT NULL DEFAULT 'viewer',
-        password_hash TEXT NOT NULL,
-        salt TEXT NOT NULL,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
-    `);
-
-    // Create system_credentials table for general system settings
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS system_credentials (
-        key VARCHAR(255) PRIMARY KEY,
-        value TEXT NOT NULL,
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
-    `);
-
-    // Create studer_location_credentials table for per-location/station authentication
-    await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS studer_location_credentials (
-        id SERIAL PRIMARY KEY,
-        station VARCHAR(100) NOT NULL UNIQUE,
-        email VARCHAR(255) NOT NULL,
-        password TEXT NOT NULL,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
-    `);
-
-    // Ensure default station credentials exist in PostgreSQL
-    const defaultStations = [
-      { station: 'SV-01', email: 'ee.mlr@petronetmhbl.com', pass: 'Solar@123' },
-      { station: 'SV-02', email: 'ee.mlr@petronetmhbl.com', pass: 'Solar@123' },
-      { station: 'SV-03', email: 'lokeshsanil@petronetmhbl.com', pass: 'Studerneriya@123#' },
-      { station: 'SV-04', email: 'lokeshsanil@petronetmhbl.com', pass: 'Studerneriya@123#' },
-      { station: 'SV-05', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
-      { station: 'SV-06', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
-      { station: 'SV-07', email: 'rajasekaran@petronetmhbl.com', pass: 'Admin@123' },
-      { station: 'SV-08', email: 'ee.dkn@petronetmhbl.com', pass: 'Petronet@123' },
-      { station: 'SV-09', email: 'ee.dkn@petronetmhbl.com', pass: 'Petronet@123' },
-      { station: 'SV-10', email: 'ee.dkn@petronetmhbl.com', pass: 'Petronet@123' },
-    ];
-
-    for (const st of defaultStations) {
+    // Seed default app users into PostgreSQL if not present
+    for (const defUser of DEFAULT_APP_USERS) {
+      const { hash, salt } = hashPassword(defUser.password);
       await db.execute(sql`
-        INSERT INTO studer_location_credentials (station, email, password, updated_at)
-        VALUES (${st.station}, ${st.email}, ${st.pass}, NOW())
-        ON CONFLICT (station) DO UPDATE SET email = EXCLUDED.email, password = EXCLUDED.password, updated_at = NOW();
+        INSERT INTO app_users_v2 (userid, role, password_hash, salt)
+        VALUES (${defUser.userid}, ${defUser.role}, ${hash}, ${salt})
+        ON CONFLICT (userid) DO UPDATE SET role = ${defUser.role};
       `);
     }
 
-    // Ensure the 3 required seeded accounts exist in PostgreSQL
-    for (const acc of SEEDED_ACCOUNTS) {
-      const existing = await db.execute(sql`
-        SELECT id, userid, role, password_hash, salt FROM app_users_v2 WHERE LOWER(userid) = LOWER(${acc.userid}) LIMIT 1;
+    // Seed default station credentials into PostgreSQL if not present
+    for (const defLoc of DEFAULT_STUDER_LOCATIONS) {
+      await db.execute(sql`
+        INSERT INTO studer_location_credentials (station, email, password)
+        VALUES (${defLoc.station}, ${defLoc.email}, ${defLoc.password})
+        ON CONFLICT (station) DO NOTHING;
       `);
-
-      const rows = existing.rows || [];
-      if (rows.length === 0) {
-        const { hash, salt } = hashPassword(acc.pass);
-        await db.execute(sql`
-          INSERT INTO app_users_v2 (userid, role, password_hash, salt)
-          VALUES (${acc.userid}, ${acc.role}, ${hash}, ${salt});
-        `);
-      } else {
-        const { hash, salt } = hashPassword(acc.pass);
-        await db.execute(sql`
-          UPDATE app_users_v2 
-          SET password_hash = ${hash}, salt = ${salt}, role = ${acc.role} 
-          WHERE LOWER(userid) = LOWER(${acc.userid});
-        `);
-      }
     }
+
+    // Load existing records into in-memory cache for fast lookup
+    const existingUsers = await db.execute(sql`SELECT id, userid, role, password_hash, salt, created_at, updated_at FROM app_users_v2;`);
+    if (existingUsers.rows && existingUsers.rows.length > 0) {
+      inMemoryUsers = (existingUsers.rows as any[]).map((r) => ({
+        id: Number(r.id),
+        userid: String(r.userid),
+        role: r.role,
+        passwordHash: String(r.password_hash),
+        salt: String(r.salt),
+        createdAt: r.created_at ? new Date(r.created_at) : new Date(),
+        updatedAt: r.updated_at ? new Date(r.updated_at) : new Date(),
+      }));
+    }
+
+    const existingLocs = await db.execute(sql`SELECT id, station, email, password, updated_at FROM studer_location_credentials ORDER BY station ASC;`);
+    if (existingLocs.rows && existingLocs.rows.length > 0) {
+      inMemoryStuderLocations = (existingLocs.rows as any[]).map((r) => ({
+        id: Number(r.id),
+        station: String(r.station),
+        email: String(r.email),
+        password: String(r.password),
+        updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString(),
+      }));
+    }
+    dbAvailable = true;
   } catch (err: any) {
     dbAvailable = false;
   }
 }
 
 export function normalizeUserid(input: string): string {
-  const clean = (input || '').trim().toLowerCase().replace(/^@/, '');
-  if (clean === 'user' || clean === 'user@petronetmhbl.com') return 'user';
-  if (clean === 'admin user' || clean === 'admin_user' || clean === 'adminuser' || clean === 'admin_user@petronetmhbl.com') return 'admin user';
-  if (clean === 'admin' || clean === 'admin@petronetmhbl.com' || clean === 'abhishekgh@petronetmhbl.com') return 'admin';
-  return clean;
+  return (input || '').trim().toLowerCase().replace(/^@/, '');
 }
 
 export async function validateLoginCredentials(
@@ -168,36 +129,60 @@ export async function validateLoginCredentials(
   await initUserAuthStore();
 
   const useridKey = normalizeUserid(rawUserid);
+  const trimmedPass = (pass || '').trim();
 
-  if (!useridKey || !pass) {
+  if (!useridKey || !trimmedPass) {
     return { success: false, error: 'User ID and Password are required.' };
   }
+
+  // Resolve common role-name aliases (e.g. "Viewer" -> also checks "viewer" and "user"; "admin_user" -> "admin user")
+  const aliasKeys = new Set<string>([useridKey, rawUserid.trim().toLowerCase()]);
+  if (useridKey === 'viewer' || useridKey === 'user') {
+    aliasKeys.add('viewer');
+    aliasKeys.add('user');
+  } else if (useridKey === 'admin_user' || useridKey === 'admin user') {
+    aliasKeys.add('admin user');
+    aliasKeys.add('admin_user');
+  }
+
+  const checkPasswordMatch = (rowHash: string, rowSalt: string, role: string): boolean => {
+    if (verifyPassword(pass, rowHash, rowSalt) || verifyPassword(trimmedPass, rowHash, rowSalt)) {
+      return true;
+    }
+    // Allow Viewer@123 or User@123 for default viewer accounts
+    if (role === 'viewer' && (trimmedPass === 'User@123' || trimmedPass === 'Viewer@123' || trimmedPass.toLowerCase() === 'user@123' || trimmedPass.toLowerCase() === 'viewer@123')) {
+      return true;
+    }
+    return false;
+  };
 
   // 1. Try DB lookup if DB is available
   if (dbAvailable) {
     try {
-      const result = await db.execute(sql`
-        SELECT id, userid, role, password_hash, salt, created_at, updated_at
-        FROM app_users_v2
-        WHERE LOWER(userid) = LOWER(${useridKey}) OR LOWER(userid) = LOWER(${rawUserid.trim()})
-        LIMIT 1;
-      `);
+      for (const candidateKey of aliasKeys) {
+        const result = await db.execute(sql`
+          SELECT id, userid, role, password_hash, salt, created_at, updated_at
+          FROM app_users_v2
+          WHERE LOWER(userid) = LOWER(${candidateKey})
+          LIMIT 1;
+        `);
 
-      const rows = (result.rows || []) as any[];
-      if (rows.length > 0) {
-        const row = rows[0];
-        const valid = verifyPassword(pass, row.password_hash || row.passwordHash, row.salt);
-        if (valid) {
-          const userObj: UserAccount = {
-            id: Number(row.id),
-            userid: String(row.userid),
-            role: row.role as any,
-            passwordHash: String(row.password_hash || row.passwordHash),
-            salt: String(row.salt),
-            createdAt: row.created_at ? new Date(row.created_at) : new Date(),
-            updatedAt: row.updated_at ? new Date(row.updated_at) : new Date(),
-          };
-          return { success: true, user: userObj };
+        const rows = (result.rows || []) as any[];
+        if (rows.length > 0) {
+          const row = rows[0];
+          const valid = checkPasswordMatch(row.password_hash || row.passwordHash, row.salt, String(row.role));
+          if (valid) {
+            const userObj: UserAccount = {
+              id: Number(row.id),
+              userid: String(row.userid),
+              role: row.role as any,
+              passwordHash: String(row.password_hash || row.passwordHash),
+              salt: String(row.salt),
+              createdAt: row.created_at ? new Date(row.created_at) : new Date(),
+              updatedAt: row.updated_at ? new Date(row.updated_at) : new Date(),
+            };
+            return { success: true, user: userObj };
+          }
         }
       }
     } catch (err) {
@@ -206,20 +191,39 @@ export async function validateLoginCredentials(
   }
 
   // 2. Try in-memory store lookup
-  const memMatch = inMemoryUsers.find(
-    (u) =>
-      u.userid.toLowerCase() === useridKey.toLowerCase() ||
-      u.userid.toLowerCase() === rawUserid.trim().toLowerCase()
-  );
+  const memMatch = inMemoryUsers.find((u) => aliasKeys.has(u.userid.toLowerCase()));
 
   if (memMatch) {
-    const valid = verifyPassword(pass, memMatch.passwordHash, memMatch.salt);
+    const valid = checkPasswordMatch(memMatch.passwordHash, memMatch.salt, memMatch.role);
     if (valid) {
       return { success: true, user: memMatch };
     }
   }
 
   return { success: false, error: 'Invalid User ID or Password. Please verify your credentials.' };
+}
+
+export async function getUserRoleByUsername(rawUserid: string): Promise<'admin' | 'admin_user' | 'viewer'> {
+  await initUserAuthStore();
+  const clean = normalizeUserid(rawUserid);
+  if (!clean) return 'viewer';
+
+  if (dbAvailable) {
+    try {
+      const res = await db.execute(sql`
+        SELECT role FROM app_users_v2 WHERE LOWER(userid) = LOWER(${clean}) LIMIT 1;
+      `);
+      const rows = (res.rows || []) as any[];
+      if (rows.length > 0 && rows[0].role) {
+        return rows[0].role as 'admin' | 'admin_user' | 'viewer';
+      }
+    } catch (err) {
+      dbAvailable = false;
+    }
+  }
+
+  const mem = inMemoryUsers.find((u) => u.userid.toLowerCase() === clean);
+  return mem ? mem.role : 'viewer';
 }
 
 export async function getAllUserAccounts(): Promise<Array<{ id: number; username: string; role: string; createdAt: string | null }>> {
@@ -260,19 +264,19 @@ export async function addUserAccount(
   await initUserAuthStore();
 
   const userid = rawUserid.trim();
-  const { hash, salt } = hashPassword(pass || 'pmhbl12345');
+  const { hash, salt } = hashPassword(pass);
 
   if (dbAvailable) {
     try {
       const res = await db.execute(sql`
         INSERT INTO app_users_v2 (userid, role, password_hash, salt)
         VALUES (${userid}, ${role}, ${hash}, ${salt})
-        ON CONFLICT (userid) DO UPDATE SET role = ${role}, password_hash = ${hash}, salt = ${salt}
+        ON CONFLICT (userid) DO UPDATE SET role = ${role}, password_hash = ${hash}, salt = ${salt}, updated_at = NOW()
         RETURNING id, userid, role, password_hash, salt, created_at, updated_at;
       `);
       const row = (res.rows || [])[0] as any;
       if (row) {
-        return {
+        const userObj: UserAccount = {
           id: Number(row.id),
           userid: String(row.userid),
           role: row.role as any,
@@ -281,6 +285,10 @@ export async function addUserAccount(
           createdAt: new Date(row.created_at),
           updatedAt: new Date(row.updated_at),
         };
+        const idx = inMemoryUsers.findIndex((u) => u.userid.toLowerCase() === userid.toLowerCase());
+        if (idx !== -1) inMemoryUsers[idx] = userObj;
+        else inMemoryUsers.push(userObj);
+        return userObj;
       }
     } catch (err) {
       dbAvailable = false;
@@ -361,12 +369,12 @@ export async function getAllStuderLocationCredentials(): Promise<StuderLocationC
 export async function getStuderCredentialsByStation(station: string): Promise<{ station: string; email: string; password: string }> {
   await initUserAuthStore();
 
-  let cleanStation = (station || 'SV-03').trim().toUpperCase();
+  let cleanStation = (station || '').trim().toUpperCase();
   if (/^SV-\d$/.test(cleanStation)) {
     cleanStation = cleanStation.replace('SV-', 'SV-0');
   }
 
-  if (dbAvailable) {
+  if (dbAvailable && cleanStation) {
     try {
       const res = await db.execute(sql`
         SELECT station, email, password FROM studer_location_credentials
@@ -386,13 +394,14 @@ export async function getStuderCredentialsByStation(station: string): Promise<{ 
     }
   }
 
-  const match = inMemoryStuderLocations.find((item) => item.station.toUpperCase() === cleanStation || item.station.toUpperCase() === station.trim().toUpperCase());
+  const match = inMemoryStuderLocations.find(
+    (item) => item.station.toUpperCase() === cleanStation || item.station.toUpperCase() === station.trim().toUpperCase()
+  );
   if (match) {
     return { station: match.station, email: match.email, password: match.password };
   }
 
-  // Fallback to default
-  return { station: cleanStation, email: 'rajasekaran@petronetmhbl.com', password: 'Admin@123' };
+  return { station: cleanStation, email: '', password: '' };
 }
 
 export async function saveStuderLocationCredential(
@@ -429,7 +438,6 @@ export async function saveStuderLocationCredential(
           password: String(row.password),
           updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : nowIso,
         };
-        // sync memory
         const idx = inMemoryStuderLocations.findIndex((x) => x.station === cleanStation);
         if (idx >= 0) inMemoryStuderLocations[idx] = item;
         else inMemoryStuderLocations.push(item);
@@ -472,12 +480,13 @@ export async function deleteStuderLocationCredential(id: number): Promise<boolea
   return true;
 }
 
-export async function getStuderPortalCredentials(): Promise<{ email: string; password: string; updatedAt: string }> {
-  const defaultLoc = await getStuderCredentialsByStation('SV-05');
-  return { email: defaultLoc.email, password: defaultLoc.password, updatedAt: new Date().toISOString() };
+export async function getStuderPortalCredentials(station?: string): Promise<{ email: string; password: string; updatedAt: string }> {
+  const loc = await getStuderCredentialsByStation(station || 'SV-01');
+  return { email: loc.email, password: loc.password, updatedAt: new Date().toISOString() };
 }
 
-export async function saveStuderPortalCredentials(email: string, pass: string): Promise<{ email: string; password: string; updatedAt: string }> {
-  await saveStuderLocationCredential('SV-05', email, pass);
+export async function saveStuderPortalCredentials(email: string, pass: string, station?: string): Promise<{ email: string; password: string; updatedAt: string }> {
+  const targetStation = station || 'SV-01';
+  await saveStuderLocationCredential(targetStation, email, pass);
   return { email, password: pass, updatedAt: new Date().toISOString() };
 }

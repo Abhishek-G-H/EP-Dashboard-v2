@@ -11,6 +11,13 @@ import {
   Terminal,
   ShieldAlert,
   Info,
+  KeyRound,
+  Lock,
+  Mail,
+  CheckCircle2,
+  Settings,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { StuderSolarCoverageCard } from './StuderSolarCoverageCard';
 import { SystemDailyEnergyChart, DailySeriesItem } from './SystemDailyEnergyChart';
@@ -35,64 +42,81 @@ interface SolarDataResponse {
 
 export const SolarDashboardView: React.FC = () => {
   // Station Selection
-  const [station, setStation] = useState<string>('SV-03');
+  const [station, setStation] = useState<string>('SV-01');
 
   // Default date range: June 2026 (2026-06-01 to 2026-06-30)
   const [startDate, setStartDate] = useState<string>('2026-06-01');
   const [endDate, setEndDate] = useState<string>('2026-06-30');
 
-  // Studer Portal Authentication Credentials
-  const [email, setEmail] = useState<string>('lokeshsanil@petronetmhbl.com');
-  const [password, setPassword] = useState<string>('Studerneriya@123#');
-  const [loggingIn, setLoggingIn] = useState<boolean>(false);
-  const [loginStatus, setLoginStatus] = useState<string | null>(null);
+  // Studer Portal Authentication Credentials for current station
+  const [email, setEmail] = useState<string>('');
+  const [password, setPassword] = useState<string>('');
+  const [isStationConfigured, setIsStationConfigured] = useState<boolean | null>(null);
+  const [showConfigDrawer, setShowConfigDrawer] = useState<boolean>(false);
+  const [savingCreds, setSavingCreds] = useState<boolean>(false);
+  const [saveCredsSuccess, setSaveCredsSuccess] = useState<string | null>(null);
 
-  // Session cookie input (pre-populated with active session cookie)
   const [sessionCookie, setSessionCookie] = useState<string>('');
-
   const [loading, setLoading] = useState<boolean>(false);
   const [data, setData] = useState<SolarDataResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Tab for API code snippet preview
-  const [codeTab, setCodeTab] = useState<'curl' | 'js' | 'python'>('js');
-  const [copiedCode, setCopiedCode] = useState<boolean>(false);
+  // Check station credentials and load data
+  const checkAndLoadStation = async (targetStation: string, start: string, end: string) => {
+    setError(null);
+    setSaveCredsSuccess(null);
+    try {
+      const res = await fetch(`/api/admin/studer-credentials?station=${encodeURIComponent(targetStation)}`);
+      const resData = await res.json();
+      if (resData.status === 'success') {
+        setEmail(resData.email || '');
+        const configured = Boolean(resData.configured);
+        setIsStationConfigured(configured);
 
-  // Auto fetch initial data on mount and fetch DB stored credentials
-  useEffect(() => {
-    const loadStoredCredentials = async () => {
-      try {
-        const res = await fetch('/api/admin/studer-credentials');
-        const data = await res.json();
-        if (data.status === 'success') {
-          if (data.email) setEmail(data.email);
-          if (data.password) setPassword(data.password);
+        if (configured) {
+          fetchSolarData(start, end, targetStation);
+        } else {
+          setData(null);
+          setShowConfigDrawer(true);
         }
-      } catch (e) {
-        console.warn('Could not load Studer credentials from Admin DB:', e);
+      } else {
+        setIsStationConfigured(false);
+        setShowConfigDrawer(true);
       }
-    };
+    } catch (e) {
+      console.warn('Could not verify station credentials:', e);
+      setIsStationConfigured(false);
+    }
+  };
 
-    loadStoredCredentials();
-    fetchSolarData('2026-06-01', '2026-06-30', 'SV-03');
+  useEffect(() => {
+    checkAndLoadStation(station, startDate, endDate);
   }, []);
 
   // Fetch solar data from server proxy
-  const fetchSolarData = async (start: string, end: string, targetStation?: string) => {
+  const fetchSolarData = async (start: string, end: string, targetStation?: string, customEmail?: string, customPass?: string) => {
     const activeStation = targetStation || station;
     setLoading(true);
     setError(null);
     try {
+      const requestPayload: any = {
+        startDate: start,
+        endDate: end,
+        station: activeStation,
+      };
+
+      if (customEmail && customPass) {
+        requestPayload.useCustomCredentials = true;
+        requestPayload.email = customEmail;
+        requestPayload.password = customPass;
+      }
+
       const response = await fetch('/api/studer/solar', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          startDate: start,
-          endDate: end,
-          station: activeStation,
-        }),
+        body: JSON.stringify(requestPayload),
       });
 
       let result: any;
@@ -100,62 +124,85 @@ export const SolarDashboardView: React.FC = () => {
       try {
         result = JSON.parse(textResponse);
       } catch (parseError) {
-        throw new Error('Server proxy returned an invalid non-JSON response. Please check server logs.');
+        setError('Server proxy returned an invalid response. Please check server logs.');
+        return;
       }
 
       if (!response.ok || result.error) {
-        throw new Error(result.error || 'Failed to fetch solar data from server');
+        const errMsg = result.error || 'Failed to fetch solar data from server';
+        if (errMsg.includes('credentials not configured')) {
+          setIsStationConfigured(false);
+          setShowConfigDrawer(true);
+        } else if (errMsg.includes('Authentication failed') || errMsg.includes('Invalid email or password')) {
+          setShowConfigDrawer(true);
+        }
+        setError(errMsg);
+        return;
       }
 
       if (result.sessionCookie) {
         setSessionCookie(result.sessionCookie);
       }
 
+      setIsStationConfigured(true);
       setData(result.data);
     } catch (err: any) {
-      console.error('Error fetching solar data:', err);
-      setError(err.message || 'Error communicating with server proxy');
+      setError(err?.message || 'Error communicating with server proxy');
     } finally {
       setLoading(false);
     }
   };
 
-  // Dedicated Login & Session ID Fetcher
-  const handlePortalLogin = async () => {
-    setLoggingIn(true);
-    setLoginStatus(null);
+  // Save credentials for the currently selected station directly to the DB
+  const handleSaveStationCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || !password.trim()) {
+      setError('Please enter both Email and Password for this station.');
+      return;
+    }
+
+    setSavingCreds(true);
     setError(null);
+    setSaveCredsSuccess(null);
+
     try {
-      const response = await fetch('/api/studer/login', {
+      const res = await fetch('/api/admin/studer-locations', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          station: station.trim().toUpperCase(),
+          email: email.trim(),
+          password: password.trim(),
+        }),
       });
 
-      const result = await response.json();
-
-      if (!response.ok || result.error) {
-        throw new Error(result.error || 'Portal authentication failed');
+      const resData = await res.json();
+      if (!res.ok || resData.error) {
+        throw new Error(resData.error || 'Failed to save credentials to database');
       }
 
-      setSessionCookie(result.sessionCookie);
-      setLoginStatus('Authentication successful! Fresh session ID & .ASPXAUTH cookie generated.');
-      
-      // Immediately refresh solar data with new session
-      fetchSolarData(startDate, endDate);
+      setSaveCredsSuccess(`Credentials for station ${station} saved to Database successfully!`);
+      setIsStationConfigured(true);
+      setShowConfigDrawer(false);
+
+      // Immediately fetch solar data using the newly saved credentials
+      fetchSolarData(startDate, endDate, station, email.trim(), password.trim());
     } catch (err: any) {
-      console.error('Login error:', err);
-      setError(err.message || 'Failed to authenticate with Studer portal');
+      console.error('Save credentials error:', err);
+      setError(err.message || 'Failed to save station credentials');
     } finally {
-      setLoggingIn(false);
+      setSavingCreds(false);
     }
+  };
+
+  const handleStationChange = (newStation: string) => {
+    setStation(newStation);
+    checkAndLoadStation(newStation, startDate, endDate);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    fetchSolarData(startDate, endDate);
+    fetchSolarData(startDate, endDate, station);
   };
 
   const setPresetRange = (preset: 'last30' | 'lastWeek' | 'yesterday') => {
@@ -191,69 +238,7 @@ export const SolarDashboardView: React.FC = () => {
 
     setStartDate(start);
     setEndDate(end);
-    fetchSolarData(start, end);
-  };
-
-  const getJsSnippet = () => {
-    return `// Call your website's backend server proxy endpoint with email & password or sessionCookie
-const response = await fetch('/api/studer/solar', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    station: '${station}',      // 'SV-05' (#15581), 'SV-06' (#15534), or 'SV-07' (#15538)
-    email: '${email}',
-    password: '${password}',
-    startDate: '${startDate}', // YYYY-MM-DD
-    endDate: '${endDate}'     // YYYY-MM-DD
-  })
-});
-
-const result = await response.json();
-console.log('Solar Energy Generated (eAllSolar):', result.data.eAllSolar, 'kWh');
-console.log('Active Session Cookie:', result.sessionCookie);`;
-  };
-
-  const getCurlSnippet = () => {
-    return `curl -X POST 'https://your-domain.com/api/studer/solar' \\
-  -H 'Content-Type: application/json' \\
-  -d '{
-    "station": "${station}",
-    "email": "${email}",
-    "password": "${password}",
-    "startDate": "${startDate}",
-    "endDate": "${endDate}"
-  }'`;
-  };
-
-  const getPythonSnippet = () => {
-    return `import requests
-
-url = "https://your-domain.com/api/studer/solar"
-payload = {
-    "station": "${station}",
-    "email": "${email}",
-    "password": "${password}",
-    "startDate": "${startDate}",
-    "endDate": "${endDate}"
-}
-
-response = requests.post(url, json=payload)
-data = response.json()
-
-print(f"Solar Generated (eAllSolar): {data['data']['eAllSolar']} kWh")
-print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
-  };
-
-  const copySnippet = () => {
-    let snippet = getJsSnippet();
-    if (codeTab === 'curl') snippet = getCurlSnippet();
-    if (codeTab === 'python') snippet = getPythonSnippet();
-
-    navigator.clipboard.writeText(snippet);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
+    fetchSolarData(start, end, station);
   };
 
   return (
@@ -265,15 +250,11 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center space-x-1">
                 <Zap className="w-3.5 h-3.5 text-amber-400" />
-                <span>Station</span>
+                <span>Station / Location</span>
               </label>
               <select
                 value={station}
-                onChange={(e) => {
-                  const newStation = e.target.value;
-                  setStation(newStation);
-                  fetchSolarData(startDate, endDate, newStation);
-                }}
+                onChange={(e) => handleStationChange(e.target.value)}
                 className="bg-slate-900/90 border border-slate-700 focus:border-amber-500 text-amber-300 text-xs font-semibold rounded-xl px-3 py-2.5 outline-none transition-all cursor-pointer"
               >
                 <option value="SV-01">SV-01 (Petronet Station SV-01)</option>
@@ -345,7 +326,17 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center space-x-2">
+          <div className="flex items-center space-x-2">
+            <button
+              type="button"
+              onClick={() => setShowConfigDrawer(!showConfigDrawer)}
+              className="flex items-center space-x-1.5 px-3.5 py-2.5 bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white font-semibold text-xs rounded-xl border border-slate-700 transition-all cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+              <span>Configure Station Login</span>
+              {showConfigDrawer ? <ChevronUp className="w-3.5 h-3.5 ml-1" /> : <ChevronDown className="w-3.5 h-3.5 ml-1" />}
+            </button>
+
             <button
               type="submit"
               disabled={loading}
@@ -356,10 +347,95 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
             </button>
           </div>
         </form>
+
+        {/* Inline Station Credentials Configuration Panel */}
+        {showConfigDrawer && (
+          <div className="pt-4 border-t border-slate-800/80 mt-4">
+            <div className="p-4 rounded-xl bg-slate-950/70 border border-amber-500/30 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <KeyRound className="w-4 h-4 text-amber-400" />
+                  <h4 className="text-xs font-bold text-slate-200">
+                    Studer Innotec Portal Credentials for <span className="text-amber-400">{station}</span>
+                  </h4>
+                </div>
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+                  Stored securely in DB
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                Enter the email and password for {station} to authenticate with the Studer Innotec Portal and fetch live solar energy data.
+              </p>
+
+              <form onSubmit={handleSaveStationCredentials} className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="flex-1 min-w-[200px]">
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Portal Email / Username</label>
+                  <div className="relative">
+                    <Mail className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="e.g. station.auth@company.com"
+                      className="w-full bg-slate-900 border border-slate-700 focus:border-amber-500 text-white text-xs rounded-lg pl-9 pr-3 py-2 outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="flex-1 min-w-[200px]">
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Portal Password</label>
+                  <div className="relative">
+                    <Lock className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full bg-slate-900 border border-slate-700 focus:border-amber-500 text-white text-xs rounded-lg pl-9 pr-3 py-2 outline-none"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-5">
+                  <button
+                    type="submit"
+                    disabled={savingCreds}
+                    className="flex items-center space-x-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg shadow transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {savingCreds ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                    <span>{savingCreds ? 'Saving...' : 'Save & Connect'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {saveCredsSuccess && (
+                <div className="p-2.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 text-xs flex items-center space-x-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{saveCredsSuccess}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
+      {/* Missing Credentials Guidance Banner */}
+      {isStationConfigured === false && !data && !loading && (
+        <div className="p-5 rounded-2xl bg-amber-950/40 border border-amber-500/30 text-amber-200 shadow-xl space-y-2">
+          <div className="flex items-center space-x-2 text-amber-300 font-bold text-sm">
+            <Info className="w-5 h-5 text-amber-400" />
+            <span>Portal Credentials Required for {station}</span>
+          </div>
+          <p className="text-xs text-amber-200/80">
+            Station <strong>{station}</strong> does not have Studer Portal login credentials saved in the database yet. Click <strong>"Configure Station Login"</strong> above or enter credentials to connect and fetch live data.
+          </p>
+        </div>
+      )}
+
       {/* Error Alert */}
-      {error && (
+      {error && !error.includes('credentials not configured') && (
         <div className="p-4 rounded-2xl bg-rose-950/80 border border-rose-500/50 text-rose-200 shadow-xl flex items-start space-x-3">
           <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
           <div>
@@ -377,24 +453,7 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
       {/* Main Metric Cards & Studer Portal Widget */}
       {!loading && data && (
         <div className="space-y-6">
-          {/* Studer Portal Format Pie Chart & Energy Overview Widget */}
-          <StuderSolarCoverageCard
-            solarCoveragePercent={data.solarCoveragePercent}
-            eAllSolar={data.eAllSolar}
-            eAllConsumer={data.eAllConsumer}
-            eAllSrcConsumed={data.eAllSrcConsumed}
-            dateRangeText={data.dateRangeText}
-            daysText={data.daysText}
-            stationName={station}
-          />
-
-          {/* System Daily Energy Bar Chart (GetXtSysE) */}
-          <SystemDailyEnergyChart
-            dailySeries={data.dailySeries}
-            stationName={station}
-            dateRangeText={data.dateRangeText}
-          />
-
+          {/* 4 Primary Metric Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Primary Metric: Solar Energy Generated (eAllSolar) */}
             <div className="p-5 rounded-2xl bg-gradient-to-br from-amber-500/10 via-orange-500/10 to-slate-900 border border-amber-500/40 shadow-xl space-y-2 relative overflow-hidden group">
@@ -482,10 +541,26 @@ print(f"Solar Coverage: {data['data']['solarCoveragePercent']}%")`;
               </p>
             </div>
           </div>
+
+          {/* Studer Portal Format Pie Chart & Energy Overview Widget */}
+          <StuderSolarCoverageCard
+            solarCoveragePercent={data.solarCoveragePercent}
+            eAllSolar={data.eAllSolar}
+            eAllConsumer={data.eAllConsumer}
+            eAllSrcConsumed={data.eAllSrcConsumed}
+            dateRangeText={data.dateRangeText}
+            daysText={data.daysText}
+            stationName={station}
+          />
+
+          {/* System Daily Energy Bar Chart (GetXtSysE) */}
+          <SystemDailyEnergyChart
+            dailySeries={data.dailySeries}
+            stationName={station}
+            dateRangeText={data.dateRangeText}
+          />
         </div>
       )}
-
-
     </div>
   );
 };

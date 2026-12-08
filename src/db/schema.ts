@@ -54,3 +54,22 @@ export const studerLocationCredentials = pgTable('studer_location_credentials', 
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });
+
+// Application User Accounts Table (stores hashed passwords and salts)
+export const appUsersV2 = pgTable('app_users_v2', {
+  id: serial('id').primaryKey(),
+  userid: text('userid').notNull().unique(),
+  role: text('role').notNull().default('viewer'),
+  passwordHash: text('password_hash').notNull(),
+  salt: text('salt').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// System Credentials Table for general system settings
+export const systemCredentials = pgTable('system_credentials', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+

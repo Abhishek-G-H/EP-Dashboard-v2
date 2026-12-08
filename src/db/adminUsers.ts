@@ -10,21 +10,18 @@ export interface AdminUserRecord {
   updatedAt: Date | null;
 }
 
-const ROOT_ADMIN = 'abhishekgh@petronetmhbl.com';
-const SAMPLE_ADMIN_USER = 'admin_user@petronetmhbl.com';
-
 // In-memory store fallback if DB is unreachable
 let inMemoryStore: AdminUserRecord[] = [
   {
     id: 1,
-    username: ROOT_ADMIN,
+    username: 'admin',
     role: 'admin',
     createdAt: new Date(),
     updatedAt: new Date(),
   },
   {
     id: 2,
-    username: SAMPLE_ADMIN_USER,
+    username: 'admin user',
     role: 'admin_user',
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -39,48 +36,30 @@ export async function ensureDefaultAdminUsers(): Promise<void> {
   tableInitialized = true;
 
   try {
-    // 1. Ensure admin_users table exists in DB
+    // Insert default admin users if not present
     await db.execute(sql`
-      CREATE TABLE IF NOT EXISTS admin_users (
-        id SERIAL PRIMARY KEY,
-        username VARCHAR(255) NOT NULL UNIQUE,
-        role VARCHAR(50) NOT NULL DEFAULT 'admin_user',
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
+      INSERT INTO admin_users (username, role)
+      VALUES ('admin', 'admin')
+      ON CONFLICT (username) DO UPDATE SET role = 'admin', updated_at = NOW();
     `);
 
-    // Clean up ghabhishek2003@gmail.com from admin_users if present from previous sessions
     await db.execute(sql`
-      DELETE FROM admin_users WHERE LOWER(username) = 'ghabhishek2003@gmail.com';
-    `).catch(() => {});
+      INSERT INTO admin_users (username, role)
+      VALUES ('admin user', 'admin_user')
+      ON CONFLICT (username) DO UPDATE SET role = 'admin_user', updated_at = NOW();
+    `);
 
-    // 2. Ensure root admin exists
-    const rootExisting = await db
+    // Load existing admin users into inMemoryStore
+    const records = await db
       .select()
       .from(adminUsers)
-      .where(ilike(adminUsers.username, ROOT_ADMIN))
-      .limit(1);
+      .orderBy(adminUsers.id);
 
-    if (rootExisting.length === 0) {
-      await db.insert(adminUsers).values({
-        username: ROOT_ADMIN,
-        role: 'admin',
-      });
-    }
-
-    // 3. Ensure sample admin user exists
-    const sampleExisting = await db
-      .select()
-      .from(adminUsers)
-      .where(ilike(adminUsers.username, SAMPLE_ADMIN_USER))
-      .limit(1);
-
-    if (sampleExisting.length === 0) {
-      await db.insert(adminUsers).values({
-        username: SAMPLE_ADMIN_USER,
-        role: 'admin_user',
-      });
+    if (records.length > 0) {
+      inMemoryStore = records.map((r) => ({
+        ...r,
+        role: (r.role === 'admin' ? 'admin' : 'admin_user') as 'admin' | 'admin_user',
+      }));
     }
   } catch (err) {
     dbAvailable = false;
@@ -117,11 +96,6 @@ export async function getUserRole(emailOrUsername: string | null | undefined): P
   if (!emailOrUsername) return 'viewer';
 
   const clean = emailOrUsername.trim().toLowerCase();
-
-  // Root admin fallback guard
-  if (clean === ROOT_ADMIN.toLowerCase()) {
-    return 'admin';
-  }
 
   await ensureDefaultAdminUsers();
 
@@ -227,29 +201,6 @@ export async function addOrUpdateAdminUser(username: string, role: 'admin' | 'ad
 export async function deleteAdminUser(id: number) {
   await ensureDefaultAdminUsers();
 
-  let userToDelete = inMemoryStore.find((u) => u.id === id);
-
-  try {
-    const existing = await db
-      .select()
-      .from(adminUsers)
-      .where(eq(adminUsers.id, id))
-      .limit(1);
-
-    if (existing.length > 0) {
-      userToDelete = {
-        ...existing[0],
-        role: existing[0].role as 'admin' | 'admin_user',
-      };
-    }
-  } catch (err) {
-    console.warn('Could not select user before deletion from DB:', err);
-  }
-
-  if (userToDelete && userToDelete.username.toLowerCase() === ROOT_ADMIN.toLowerCase()) {
-    throw new Error(`Cannot delete primary root admin (${ROOT_ADMIN})`);
-  }
-
   try {
     await db
       .delete(adminUsers)
@@ -264,4 +215,3 @@ export async function deleteAdminUser(id: number) {
 
   return [{ id, deleted: true }];
 }
-

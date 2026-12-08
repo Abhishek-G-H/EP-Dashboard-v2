@@ -127,9 +127,9 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
 
   const handleOpenAddLocModal = () => {
     setEditingLoc(null);
-    setFormLocStation('SV-05');
-    setFormLocEmail('rajasekaran@petronetmhbl.com');
-    setFormLocPassword('Admin@123');
+    setFormLocStation('SV-01');
+    setFormLocEmail('');
+    setFormLocPassword('');
     setIsLocModalOpen(true);
   };
 
@@ -813,11 +813,16 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
                   onChange={(e) => setFormLocStation(e.target.value)}
                   className="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-100 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
                 >
-                  <option value="SV-03">SV-03</option>
-                  <option value="SV-04">SV-04</option>
-                  <option value="SV-05">SV-05</option>
-                  <option value="SV-06">SV-06</option>
-                  <option value="SV-07">SV-07</option>
+                  <option value="SV-01">SV-01 (Station 01)</option>
+                  <option value="SV-02">SV-02 (Station 02)</option>
+                  <option value="SV-03">SV-03 (Station 03)</option>
+                  <option value="SV-04">SV-04 (Station 04)</option>
+                  <option value="SV-05">SV-05 (Station 05)</option>
+                  <option value="SV-06">SV-06 (Station 06)</option>
+                  <option value="SV-07">SV-07 (Station 07)</option>
+                  <option value="SV-08">SV-08 (Station 08)</option>
+                  <option value="SV-09">SV-09 (Station 09)</option>
+                  <option value="SV-10">SV-10 (Station 10)</option>
                 </select>
               </div>
 

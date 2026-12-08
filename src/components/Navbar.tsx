@@ -65,7 +65,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             }`}
           >
             <ArrowLeftRight className="w-3.5 h-3.5 text-emerald-300" />
-            <span>DB Comparison</span>
+            <span>EP resistance comparison-Pre vs Post Monsoon</span>
           </button>
 
           {/* Solar Data (Visible to ALL roles) */}

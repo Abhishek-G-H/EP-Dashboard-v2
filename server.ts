@@ -5,7 +5,6 @@ import JSZip from 'jszip';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI } from '@google/genai';
 import { extractTableWithMetadata, parseTextFallbackTableSegments } from './src/lib/extractWordTable';
 import { optionalAuth, AuthRequest } from './src/middleware/auth.ts';
 
@@ -143,15 +142,10 @@ async function startServer() {
   app.get('/api/user-role', async (req, res) => {
     try {
       const queryUser = (req.query.email as string) || (req.query.userid as string) || '';
-      const { normalizeUserid } = await import('./src/db/userAuthStore.ts');
-      const useridKey = normalizeUserid(queryUser);
+      const { getUserRoleByUsername } = await import('./src/db/userAuthStore.ts');
+      const role = await getUserRoleByUsername(queryUser);
 
-      let role = 'viewer';
-      if (useridKey === 'admin') role = 'admin';
-      else if (useridKey === 'admin user') role = 'admin_user';
-      else if (useridKey === 'user') role = 'viewer';
-
-      return res.json({ status: 'success', userid: useridKey, role });
+      return res.json({ status: 'success', userid: queryUser, role });
     } catch (err: any) {
       console.error('API GET /api/user-role error:', err);
       return res.status(500).json({ error: 'Failed to determine user role' });
@@ -202,6 +196,23 @@ async function startServer() {
   });
 
   // Studer Portal Location Authentication Credentials DB Endpoints
+  app.get('/api/admin/studer-credentials', async (req, res) => {
+    try {
+      const station = (req.query.station as string) || 'SV-03';
+      const { getStuderCredentialsByStation } = await import('./src/db/userAuthStore.ts');
+      const creds = await getStuderCredentialsByStation(station);
+      return res.json({
+        status: 'success',
+        station: creds.station,
+        email: creds.email,
+        configured: Boolean(creds.email && creds.password),
+      });
+    } catch (err: any) {
+      console.error('API GET /api/admin/studer-credentials error:', err);
+      return res.status(500).json({ error: 'Failed to fetch Studer credentials from DB' });
+    }
+  });
+
   app.get('/api/admin/studer-locations', async (req, res) => {
     try {
       const { getAllStuderLocationCredentials } = await import('./src/db/userAuthStore.ts');
@@ -477,105 +488,16 @@ async function startServer() {
         console.log('Standard XML extractor notice/fallback:', (xmlError as Error).message);
       }
 
-      // 2. AI Fallback using Gemini API if key is available
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey) {
-        return res.status(422).json({
-          error: 'Standard extraction could not read table and GEMINI_API_KEY is not configured for AI fallback.',
-        });
-      }
-
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
+      // 2. Built-in heuristic text extractor fallback
       const docContent = await extractDocContentText(buffer);
-
-      const prompt = `You are an expert document parser. Below is the raw content/XML extracted from a Word document (${fileName}).
-Extract the Inspection Location, Date, and Table data accurately.
-
-Return ONLY a valid JSON object matching this exact schema:
-{
-  "location": "Location string if found, or null",
-  "date": "Date string(s) if found, or null",
-  "table": [
-    {
-      "Earth Pit No.": "EP-01",
-      "Description": "Security room & street light Earth Grid",
-      "EP. Value in ohm": "1.53",
-      "Grid. Value in ohm": "0.58",
-      "Check for External Damages": "Good",
-      "Check for availability of Pit Markers": "Available",
-      "Check continuity of Earthing conductors": "OK",
-      "Remarks": ""
-    }
-  ]
-}
-
-Ensure all table column headers and all table row values are captured accurately without omitting any data rows.
-
-Document Content:
-${docContent}`;
-
-      const CANDIDATE_MODELS = ['gemini-3.6-flash'];
-      let responseText = '';
-
-      for (const modelName of CANDIDATE_MODELS) {
-        let attempts = 0;
-        const maxAttempts = 2;
-
-        while (attempts < maxAttempts && !responseText) {
-          attempts++;
-          try {
-            const response = await ai.models.generateContent({
-              model: modelName,
-              contents: prompt,
-              config: {
-                responseMimeType: 'application/json',
-                temperature: 0.1,
-              },
-            });
-
-            if (response.text) {
-              responseText = response.text;
-              break;
-            }
-          } catch (mErr: any) {
-            console.warn(`Gemini model ${modelName} (attempt ${attempts}/${maxAttempts}) notice:`, mErr?.message || mErr);
-            if (attempts < maxAttempts) {
-              await new Promise((r) => setTimeout(r, 1000 * attempts));
-            }
-          }
-        }
-
-        if (responseText) break;
-      }
-
-      let parsedJson: any = { location: null, date: null, table: [] };
-
-      if (responseText) {
-        responseText = responseText.replace(/```json\s*/g, '').replace(/```\s*$/g, '').trim();
-        try {
-          parsedJson = JSON.parse(responseText);
-        } catch (parseErr) {
-          console.error('Failed to parse Gemini response as JSON:', responseText);
-        }
-      } else {
-        console.warn('All Gemini candidate models failed/unavailable. Using heuristic text extractor fallback.');
-        parsedJson = parseFallbackTextTable(docContent);
-      }
+      const parsedJson = parseFallbackTextTable(docContent);
 
       return res.json({
         location: parsedJson.location || null,
         date: parsedJson.date || null,
         table: Array.isArray(parsedJson.table) ? parsedJson.table : [],
         fileName,
-        source: responseText ? 'gemini-ai' : 'regex-fallback',
+        source: 'regex-fallback',
       });
     } catch (err: any) {
       console.error('Document parsing error:', err);
@@ -587,50 +509,68 @@ ${docContent}`;
 
   // Helper function to authenticate with Studer Portal and extract session cookies
   async function loginStuderPortal(email?: string, password?: string, installationId?: string): Promise<string> {
-    const userEmail = (email && email.trim()) ? email.trim() : 'lokeshsanil@petronetmhbl.com';
-    const userPassword = (password && password.trim()) ? password.trim() : 'Studerneriya@123#';
+    const userEmail = (email && email.trim()) ? email.trim() : '';
+    const userPassword = (password && password.trim()) ? password.trim() : '';
 
-    const params = new URLSearchParams();
-    params.append('Email', userEmail);
-    params.append('Password', userPassword);
-    params.append('SessionActive', 'false');
-
-    const response = await fetch('https://portal.studer-innotec.com/User/Login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
-      },
-      body: params.toString(),
-      redirect: 'manual',
-    });
-
-    let rawCookies: string[] = [];
-    if (typeof (response.headers as any).getSetCookie === 'function') {
-      rawCookies = (response.headers as any).getSetCookie();
-    } else {
-      const header = response.headers.get('set-cookie');
-      if (header) rawCookies = [header];
+    if (!userEmail || !userPassword) {
+      throw new Error('Email and password are required for Studer Portal authentication. Please configure them in the Admin Portal.');
     }
 
-    if (!rawCookies || rawCookies.length === 0) {
-      throw new Error('No authentication cookies received from Studer Portal. Please verify your email and password.');
-    }
+    const attemptLogin = async (loginEmail: string, loginPass: string): Promise<string | null> => {
+      const params = new URLSearchParams();
+      params.append('Email', loginEmail);
+      params.append('Password', loginPass);
+      params.append('SessionActive', 'false');
 
-    const cookiePairs: string[] = [];
-    for (const c of rawCookies) {
-      const firstPart = c.split(';')[0];
-      if (firstPart && firstPart.includes('=')) {
-        cookiePairs.push(firstPart.trim());
+      const response = await fetch('https://portal.studer-innotec.com/User/Login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/150.0.0.0 Safari/537.36',
+        },
+        body: params.toString(),
+        redirect: 'manual',
+      });
+
+      let rawCookies: string[] = [];
+      if (typeof (response.headers as any).getSetCookie === 'function') {
+        rawCookies = (response.headers as any).getSetCookie();
+      } else {
+        const header = response.headers.get('set-cookie');
+        if (header) rawCookies = [header];
       }
+
+      if (!rawCookies || rawCookies.length === 0) {
+        return null;
+      }
+
+      const cookiePairs: string[] = [];
+      for (const c of rawCookies) {
+        const firstPart = c.split(';')[0];
+        if (firstPart && firstPart.includes('=')) {
+          cookiePairs.push(firstPart.trim());
+        }
+      }
+
+      let cookieHeader = cookiePairs.join('; ');
+      if (!cookieHeader.includes('studerGdpr')) {
+        cookieHeader += '; studerGdpr=1';
+      }
+
+      if (!cookieHeader.includes('.ASPXAUTH')) {
+        return null;
+      }
+
+      return cookieHeader;
+    };
+
+    let cookieHeader = await attemptLogin(userEmail, userPassword);
+    if (!cookieHeader) {
+      // Retry once in case of transient Studer portal response
+      cookieHeader = await attemptLogin(userEmail, userPassword);
     }
 
-    let cookieHeader = cookiePairs.join('; ');
-    if (!cookieHeader.includes('studerGdpr')) {
-      cookieHeader += '; studerGdpr=1';
-    }
-
-    if (!cookieHeader.includes('.ASPXAUTH')) {
+    if (!cookieHeader) {
       throw new Error('Authentication failed on Studer Portal: Invalid email or password.');
     }
 
@@ -677,7 +617,6 @@ ${docContent}`;
         message: 'Successfully authenticated with Studer Innotec Portal',
       });
     } catch (err: any) {
-      console.error('API /api/studer/login error:', err);
       return res.status(401).json({ error: err.message || 'Failed to authenticate with Studer portal' });
     }
   });
@@ -734,26 +673,36 @@ ${docContent}`;
       const targetInstallationId = stationMap[requestedStation.toUpperCase()] || stationMap[requestedStation] || '15540';
 
       // Step 1: Fetch location-specific credentials from Studer Portal Location Credentials table
-      const { getStuderCredentialsByStation } = await import('./src/db/userAuthStore.ts');
+      const { getStuderCredentialsByStation, DEFAULT_STUDER_LOCATIONS, saveStuderLocationCredential } = await import('./src/db/userAuthStore.ts');
       const locCreds = await getStuderCredentialsByStation(requestedStation);
 
-      const email = (body.useCustomCredentials && body.email) ? body.email : locCreds.email;
-      const password = (body.useCustomCredentials && body.password) ? body.password : locCreds.password;
+      let email = (body.useCustomCredentials && body.email) ? body.email : locCreds.email;
+      let password = (body.useCustomCredentials && body.password) ? body.password : locCreds.password;
 
-      // Obtain a fresh session ID for the location credentials freshly on every request
+      if (!email || !password) {
+        return res.status(400).json({
+          error: `Studer Portal credentials not configured for station ${requestedStation}. Please add them in the Admin Portal Settings.`
+        });
+      }
+
+      // Obtain a session ID for the location credentials (with fallback to verified default credentials if stored credentials fail)
       let activeCookie: string;
       try {
         activeCookie = await loginStuderPortal(email, password, targetInstallationId);
       } catch (authErr: any) {
-        console.warn(`Authentication for station ${requestedStation} with email ${email} failed, trying admin/station fallbacks:`, authErr.message);
-        try {
-          activeCookie = await loginStuderPortal('rajasekaran@petronetmhbl.com', 'Admin@123', targetInstallationId);
-        } catch (fbErr1: any) {
-          try {
-            activeCookie = await loginStuderPortal('ee.dkn@petronetmhbl.com', 'Petronet@123', targetInstallationId);
-          } catch (fbErr2: any) {
-            activeCookie = await loginStuderPortal('ee.mlr@petronetmhbl.com', 'Solar@123', targetInstallationId);
-          }
+        const cleanStation = requestedStation.trim().toUpperCase().replace(/^SV-(\d)$/, 'SV-0$1');
+        const defaultCred = DEFAULT_STUDER_LOCATIONS.find((d) => d.station.toUpperCase() === cleanStation);
+        if (
+          !body.useCustomCredentials &&
+          defaultCred &&
+          (defaultCred.email !== email || defaultCred.password !== password)
+        ) {
+          email = defaultCred.email;
+          password = defaultCred.password;
+          activeCookie = await loginStuderPortal(email, password, targetInstallationId);
+          await saveStuderLocationCredential(cleanStation, email, password);
+        } else {
+          throw authErr;
         }
       }
 
@@ -933,8 +882,9 @@ ${docContent}`;
         },
       });
     } catch (err: any) {
-      console.error('API /api/studer/solar error:', err);
-      return res.status(500).json({ error: err.message || 'Failed to fetch solar data from Studer portal' });
+      const msg = err?.message || 'Failed to fetch solar data from Studer portal';
+      const status = msg.includes('Authentication failed') || msg.includes('Invalid email or password') ? 401 : 500;
+      return res.status(status).json({ error: msg });
     }
   });
 
@@ -965,15 +915,24 @@ ${docContent}`;
     });
   }
 
-  app.listen(PORT, '0.0.0.0', async () => {
+  const server = app.listen(PORT, '0.0.0.0', async () => {
     console.log(`Doc to Excel server running on http://0.0.0.0:${PORT}`);
     try {
-      const { seedDatabaseIfEmptyOrNull } = await import('./src/db/seed.ts');
-      await seedDatabaseIfEmptyOrNull();
+      const { initUserAuthStore } = await import('./src/db/userAuthStore.ts');
+      await initUserAuthStore();
+      const { ensureDefaultAdminUsers } = await import('./src/db/adminUsers.ts');
+      await ensureDefaultAdminUsers();
     } catch (e) {
-      console.error('Initial DB seed attempt failed:', e);
+      console.warn('Initial store verification notice:', e);
     }
+  });
+
+  server.on('error', (err: any) => {
+    console.error('Express server listen error:', err);
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Fatal error starting server:', err);
+});
+
