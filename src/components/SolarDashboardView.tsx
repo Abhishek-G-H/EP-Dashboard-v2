@@ -22,6 +22,7 @@ import {
 import { StuderSolarCoverageCard } from './StuderSolarCoverageCard';
 import { SystemDailyEnergyChart, DailySeriesItem } from './SystemDailyEnergyChart';
 import { StuderWidgetSkeleton } from './StuderWidgetSkeleton';
+import { authHeaders } from '../lib/session';
 
 interface SolarDataResponse {
   eAllSolar: number | null;
@@ -56,7 +57,6 @@ export const SolarDashboardView: React.FC = () => {
   const [savingCreds, setSavingCreds] = useState<boolean>(false);
   const [saveCredsSuccess, setSaveCredsSuccess] = useState<string | null>(null);
 
-  const [sessionCookie, setSessionCookie] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
   const [data, setData] = useState<SolarDataResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +66,7 @@ export const SolarDashboardView: React.FC = () => {
     setError(null);
     setSaveCredsSuccess(null);
     try {
-      const res = await fetch(`/api/admin/studer-credentials?station=${encodeURIComponent(targetStation)}`);
+      const res = await fetch(`/api/admin/studer-credentials?station=${encodeURIComponent(targetStation)}`, { headers: authHeaders() });
       const resData = await res.json();
       if (resData.status === 'success') {
         setEmail(resData.email || '');
@@ -115,6 +115,7 @@ export const SolarDashboardView: React.FC = () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...authHeaders(),
         },
         body: JSON.stringify(requestPayload),
       });
@@ -138,10 +139,6 @@ export const SolarDashboardView: React.FC = () => {
         }
         setError(errMsg);
         return;
-      }
-
-      if (result.sessionCookie) {
-        setSessionCookie(result.sessionCookie);
       }
 
       setIsStationConfigured(true);
@@ -168,7 +165,7 @@ export const SolarDashboardView: React.FC = () => {
     try {
       const res = await fetch('/api/admin/studer-locations', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           station: station.trim().toUpperCase(),
           email: email.trim(),

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { authHeaders } from '../lib/session';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -104,7 +105,7 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
   const fetchStuderLocations = async () => {
     setLoadingStuderLocs(true);
     try {
-      const res = await fetch('/api/admin/studer-locations');
+      const res = await fetch('/api/admin/studer-locations', { headers: authHeaders() });
       const data = await res.json();
       if (data.status === 'success' && Array.isArray(data.locations)) {
         setStuderLocations(data.locations);
@@ -153,7 +154,7 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
     try {
       const res = await fetch('/api/admin/studer-locations', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           station: formLocStation.trim().toUpperCase(),
           email: formLocEmail.trim(),
@@ -183,7 +184,7 @@ export function AdminUsersView({ currentUserEmail }: AdminUsersViewProps) {
 
     setDeletingStuderLocId(id);
     try {
-      const res = await fetch(`/api/admin/studer-locations/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/admin/studer-locations/${id}`, { method: 'DELETE', headers: authHeaders() });
       const data = await res.json();
       if (res.ok && data.status === 'success') {
         setStuderLocStatusMsg({ type: 'success', text: `Credentials for ${stationName} deleted.` });

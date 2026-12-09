@@ -1,0 +1,9 @@
+{
+  "_comment": "eSenz plants. Register a new plant by adding an entry; no adapter change. No credentials belong here. systemPrefix must be unique per plant. source.type 'json-pair' reads a dashboard+graph JSON pair; 'har' reads a browser HAR capture (headers/cookies are never read).",
+  "plants": [
+    { "code": "DEVANGONTHI", "name": "Devangonthi", "systemPrefix": "DEV",
+      "source": { "type": "json-pair", "dashboard": "megawatt-dashboard-live.json", "graph": "megawatt-graph-live.json" } },
+    { "code": "MANGALORE", "name": "Mangalore", "systemPrefix": "MNG", "source": { "type": "har", "file": "mangalore/network.har" } },
+    { "code": "HASSAN", "name": "Hassan", "systemPrefix": "HAS", "source": { "type": "har", "file": "hassan/network.har" } }
+  ]
+}

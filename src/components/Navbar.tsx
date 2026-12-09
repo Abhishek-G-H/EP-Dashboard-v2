@@ -1,14 +1,15 @@
 import React from 'react';
-import { FileSpreadsheet, Download, RefreshCw, Sparkles, Database, Loader2, FileText, ArrowLeftRight, LogOut, UserCheck, Shield, Users, Sun } from 'lucide-react';
+import { Gauge, FileSpreadsheet, Download, RefreshCw, Sparkles, Database, Loader2, FileText, ArrowLeftRight, LogOut, UserCheck, Shield, Users, Sun } from 'lucide-react';
 import { WordTableExtractionResult } from '../types';
 import { User } from 'firebase/auth';
+import { ThemeToggle } from './ThemeToggle';
 
 export type UserRole = 'viewer' | 'admin_user' | 'admin';
 
 interface NavbarProps {
   currentResult: WordTableExtractionResult | null;
-  activeTab: 'extractor' | 'db' | 'crud' | 'users' | 'solar';
-  onTabChange: (tab: 'extractor' | 'db' | 'crud' | 'users' | 'solar') => void;
+  activeTab: 'extractor' | 'db' | 'crud' | 'users' | 'command';
+  onTabChange: (tab: 'extractor' | 'db' | 'crud' | 'users' | 'command') => void;
   onLoadSample: () => void;
   onOpenExport: () => void;
   onSaveToDb: () => void;
@@ -68,17 +69,17 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span>EP resistance comparison-Pre vs Post Monsoon</span>
           </button>
 
-          {/* Solar Data (Visible to ALL roles) */}
+          {/* Solar Command Centre (Visible to ALL roles) */}
           <button
-            onClick={() => onTabChange('solar')}
+            onClick={() => onTabChange('command')}
             className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              activeTab === 'solar'
+              activeTab === 'command'
                 ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Sun className="w-3.5 h-3.5 text-amber-300" />
-            <span>Solar Data</span>
+            <Gauge className="w-3.5 h-3.5 text-amber-300" />
+            <span>Solar Command Centre</span>
           </button>
 
           {/* Doc Extractor (Visible to admin_user & admin) */}
@@ -169,6 +170,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* User Account Profile Badge */}
           <div className="flex items-center space-x-2 pl-2 border-l border-slate-800">
+            <ThemeToggle />
             <div
               className="hidden xl:flex items-center space-x-2 px-3 py-1 bg-slate-900/90 border border-slate-700/80 rounded-xl text-xs font-mono"
               title={currentUser ? `Signed in as ${currentUser.email} (${userRole})` : `Access Level: ${userRole}`}

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ThemeToggle } from './ThemeToggle';
 import {
   ShieldCheck,
   Lock,
@@ -59,7 +60,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         role: data.user.role,
       };
 
-      localStorage.setItem('pmhbl_auth_user', JSON.stringify(authUser));
+      localStorage.setItem('pmhbl_auth_user', JSON.stringify({ ...authUser, token: data.token }));
       setSuccessMsg(`Authenticated successfully as ${authUser.userid} (${authUser.role})`);
 
       setTimeout(() => {
@@ -74,6 +75,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
   return (
     <div className="min-h-screen flex items-center justify-center py-10 px-4 sm:px-6 lg:px-8 mesh-bg font-sans antialiased">
+      <div className="fixed top-4 right-4 z-40"><ThemeToggle /></div>
       <div className="max-w-md w-full space-y-6">
         {/* Header Branding */}
         <div className="text-center space-y-3">
