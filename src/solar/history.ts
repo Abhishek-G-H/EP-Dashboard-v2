@@ -7,9 +7,10 @@ import { parseStuderResponse } from './adapters/studer.ts';
 import { ingestBatch, sha256 } from './ingest.ts';
 import { addDays } from './status.ts';
 import {
-  ESENZ_CHUNK_DAYS, HistoryError, MAX_CHUNKS_PER_JOB, STUDER_CHUNK_DAYS, bucketsBetween, daysInBucket, diffDays, missingRanges,
+  ESENZ_CHUNK_DAYS, HistoryError, MAX_CHUNKS_PER_JOB, STUDER_CHUNK_DAYS, bucketsBetween, daysInBucket, diffDays, missingRanges, nextBucket,
   normalizeEsenzDaily, resolveResolution, splitChunks, todayIst, toVendorDate, validateRange, type Bucket, type DayState,
 } from './historyCore.ts';
+import { corroborates, localizeBoundary, sampleDays, summarizePlantPeriod, summarizeStuderPeriod, combineStuder, type DailyRow } from './periodCore.ts';
 
 export const ESENZ_METRIC = 'solar_generation';
 const STUDER_METRICS = ['solar_generation', 'consumption', 'external_energy'] as const;
@@ -42,9 +43,9 @@ export async function listSites(pool: Pool) {
       FROM solar.sites s ORDER BY s.kind DESC, s.code`, [ESENZ_METRIC])).rows;
   return rows.map((r) => ({
     code: r.code, name: r.name, vendor: r.vendor, kind: r.kind,
-    firstStored: r.first_stored ? new Date(r.first_stored).toISOString().slice(0, 10) : null,
-    lastStored: r.last_stored ? new Date(r.last_stored).toISOString().slice(0, 10) : null,
-    vendorEarliest: r.vendor_earliest ? new Date(r.vendor_earliest).toISOString().slice(0, 10) : null,
+    firstStored: r.first_stored ? dstr(r.first_stored) : null,
+    lastStored: r.last_stored ? dstr(r.last_stored) : null,
+    vendorEarliest: r.vendor_earliest ? dstr(r.vendor_earliest) : null,
     // eSenz history needs a per-system report key held server-side; Studer uses the stored portal login.
     syncAvailable: r.vendor === 'studer' ? true : (r.refs ?? []).length > 0 && (r.refs as string[]).every((ref) => !!esenzKey(ref)),
     syncBlockedReason: r.vendor === 'esenz' && !((r.refs ?? []) as string[]).every((ref) => !!esenzKey(ref)) ? 'No eSenz report key is configured for every system of this plant yet.' : null,
@@ -52,7 +53,8 @@ export async function listSites(pool: Pool) {
 }
 
 // ---------- coverage
-const dstr = (d: any) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+// node-pg returns a DATE as a Date at LOCAL midnight; toISOString() would shift it a day back east of UTC, so read the local calendar parts.
+const dstr = (d: any) => (d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : String(d).slice(0, 10));
 export async function getCoverage(pool: Pool, siteCode: string, from: string, to: string, metric = ESENZ_METRIC, now = new Date()) {
   const today = todayIst(now); validateRange(from, to, today);
   const { site, systems } = await getSite(pool, siteCode);
@@ -111,7 +113,9 @@ export async function getSeries(pool: Pool, siteCodes: string[], from: string, t
       const r = by.get(start); const expected = daysInBucket(start, bucket, from, to) * systems.length;
       const got = r ? Number(r.n_values) : 0;
       return { start, kwh: r && r.kwh !== null ? Math.round(Number(r.kwh) * 1000) / 1000 : null, // null = gap, never 0
-        samples: got, expected, partial: got > 0 && got < expected, flagged: r ? Number(r.n_flagged) : 0 };
+        samples: got, expected, partial: got > 0 && got < expected, flagged: r ? Number(r.n_flagged) : 0,
+        // calendar bucket (week/month/year) reaches beyond the selected window or beyond the last complete day -> an incomplete period, drawn hollow
+        calendarPartial: bucket !== 'day' && (start < from || addDays(nextBucket(start, bucket), -1) > (to > lastComplete(now) ? lastComplete(now) : to)) };
     });
     series.push({ site: site.code, name: site.name, vendor: site.vendor, points });
   }
@@ -204,11 +208,78 @@ async function persistStuder(pool: Pool, site: SiteRow, sys: SystemRow, from: st
  * eSenz fills outage periods with a repeated value (verified: 2019 and 2025 runs of 215-309 identical days, and single-day requests
  * for those dates answer "NO REPORT FOUND"). Such days are kept raw but flagged `stale`, so they never enter sums or coverage.
  */
-export async function flagCarriedForward(pool: Pool, systemIds: number[], metric = ESENZ_METRIC) {
-  const r = await pool.query(`WITH t AS (SELECT id, system_id, value, energy_date - (row_number() OVER (PARTITION BY system_id, value ORDER BY energy_date))::int AS grp FROM solar.daily_energy WHERE system_id = ANY($1) AND metric=$2 AND value > 0),
-    r AS (SELECT id, count(*) OVER (PARTITION BY system_id, value, grp) AS n FROM t)
-    UPDATE solar.daily_energy e SET quality='stale' FROM r WHERE e.id=r.id AND r.n >= 3 AND e.quality IN ('good','suspect')`, [systemIds, metric]);
-  return r.rowCount ?? 0;
+// ---------- repeated-value integrity (raw values are preserved; only a quality flag + an evidence row change)
+export interface RepeatRun { system_id: number; value: number; start: string; end: string; n: number }
+export async function findRepeatRuns(pool: Pool, systemIds: number[], metric = ESENZ_METRIC): Promise<RepeatRun[]> {
+  const r = await pool.query(`SELECT system_id, value::float8 AS value, min(energy_date)::text AS start, max(energy_date)::text AS "end", count(*)::int AS n
+      FROM (SELECT system_id, value, energy_date, energy_date - (row_number() OVER (PARTITION BY system_id, value ORDER BY energy_date))::int AS grp
+              FROM solar.daily_energy WHERE system_id = ANY($1) AND metric=$2 AND value > 0 AND quality IN ('good','suspect','stale')) t
+     GROUP BY system_id, value, grp HAVING count(*) >= 3 ORDER BY 1, 3`, [systemIds, metric]);
+  return r.rows.map((x) => ({ ...x, system_id: Number(x.system_id) }));
+}
+/** Days of a run already covered by a final (corroborated or refuted) finding. A run is skipped once fully covered. */
+async function coveredDays(pool: Pool, run: RepeatRun): Promise<number> {
+  const r = await pool.query(`SELECT COALESCE(sum(range_end - range_start + 1),0)::int AS n FROM solar.quality_findings
+      WHERE system_id=$1 AND kind='repeat_run' AND classification IN ('carried_forward','genuine_repeat') AND range_start >= $2 AND range_end <= $3`, [run.system_id, run.start, run.end]);
+  return r.rows[0].n;
+}
+/** Candidate marking without vendor calls: a run of 3+ identical positive days becomes SUSPECT (kept in totals, flagged) until corroborated. Never rejects on identity alone. */
+export async function markRepeatCandidates(pool: Pool, systemIds: number[], metric = ESENZ_METRIC) {
+  const runs = await findRepeatRuns(pool, systemIds, metric); let marked = 0;
+  for (const run of runs) {
+    if ((await coveredDays(pool, run)) >= run.n) continue; // already settled by vendor evidence
+    await pool.query(`INSERT INTO solar.quality_findings (system_id, kind, range_start, range_end, classification, summary, evidence)
+        VALUES ($1,'repeat_run',$2,$3,'unverified',$4,$5) ON CONFLICT (system_id, kind, range_start, range_end) DO NOTHING`,
+      [run.system_id, run.start, run.end, `${run.n} consecutive days report exactly ${run.value} kWh. Suspect until the vendor corroborates.`, JSON.stringify({ value: run.value, days: run.n })]);
+    const u = await pool.query(`UPDATE solar.daily_energy SET quality='suspect' WHERE system_id=$1 AND metric=$2 AND energy_date BETWEEN $3 AND $4 AND value=$5 AND quality='good'`, [run.system_id, metric, run.start, run.end, run.value]);
+    marked += u.rowCount ?? 0;
+  }
+  return marked;
+}
+/** User-triggered, bounded: asks the vendor for single-day reports on sampled days of each unsettled run (<= maxRuns runs). A day is corroborated only when the
+ *  vendor's own single-day report returns the same value. A run that changes state part-way (the vendor fills backwards up to its first real day) is split at the
+ *  boundary by bisection, so the filled part and the genuine part are classified separately. */
+export async function verifyRepeatRuns(pool: Pool, siteCode: string, role: string, maxRuns = 40) {
+  if (role === 'viewer') throw new HistoryError('FORBIDDEN', 'Viewer accounts cannot trigger vendor verification.', 403);
+  const { site, systems } = await getSite(pool, siteCode);
+  if (site.vendor !== 'esenz') throw new HistoryError('UNSUPPORTED', 'Repeated-value verification applies to eSenz plants.', 400);
+  await markRepeatCandidates(pool, systems.map((s) => s.id));
+  const runs = await findRepeatRuns(pool, systems.map((s) => s.id));
+  const refOf = new Map(systems.map((s) => [Number(s.id), s.ref]));
+  const out = { checked: 0, carriedForward: 0, genuineRepeat: 0, unverified: 0, remaining: 0, requests: 0 };
+  const save = async (run: RepeatRun, from: string, to: string, cls: 'carried_forward' | 'genuine_repeat' | 'unverified', samples: unknown) => {
+    const days = diffDays(from, to) + 1;
+    await pool.query(`INSERT INTO solar.quality_findings (system_id, kind, range_start, range_end, classification, summary, evidence) VALUES ($1,'repeat_run',$2,$3,$4,$5,$6)
+        ON CONFLICT (system_id, kind, range_start, range_end) DO UPDATE SET classification=EXCLUDED.classification, summary=EXCLUDED.summary, evidence=EXCLUDED.evidence, checked_at=now()`,
+      [run.system_id, from, to, cls, cls === 'carried_forward' ? `${days} days repeat ${run.value} kWh and the vendor's own single-day reports do not confirm that value: carried-forward fill, excluded from totals.` : cls === 'genuine_repeat' ? `${days} days repeat ${run.value} kWh and the vendor's single-day reports confirm the value: kept.` : `${days} days repeat ${run.value} kWh; vendor evidence is mixed. Kept but flagged.`, JSON.stringify({ value: run.value, runDays: run.n, samples })]);
+    await pool.query(`UPDATE solar.daily_energy SET quality=$5 WHERE system_id=$1 AND metric=$6 AND energy_date BETWEEN $2 AND $3 AND value=$4 AND quality IN ('good','suspect','stale')`,
+      [run.system_id, from, to, run.value, cls === 'carried_forward' ? 'stale' : cls === 'genuine_repeat' ? 'good' : 'suspect', ESENZ_METRIC]);
+    if (cls === 'carried_forward') out.carriedForward++; else if (cls === 'genuine_repeat') out.genuineRepeat++; else out.unverified++;
+  };
+  for (const run of runs) {
+    if ((await coveredDays(pool, run)) >= run.n) continue;
+    if (out.checked >= maxRuns) { out.remaining++; continue; }
+    const ref = refOf.get(run.system_id) as string; const log: { date: string; reported: boolean; kwh: number | null }[] = [];
+    const probe = async (d: string) => {
+      const rows = await fetchEsenzReport(ref, d, d); out.requests++; await sleep(150);
+      const hit = rows.map((r) => normalizeEsenzDaily([r], '9999-12-31').values[0]).find((v) => v && v.date === d);
+      const s = { date: d, reported: !!hit && hit.value !== null, kwh: hit?.value ?? null }; log.push(s); return corroborates(s, run.value);
+    };
+    const days = sampleDays(run.start, run.end); const ok: boolean[] = []; for (const d of days) ok.push(await probe(d));
+    out.checked++;
+    // the run is replaced by its settled parts; the old whole-run "unverified" row is removed
+    await pool.query(`DELETE FROM solar.quality_findings WHERE system_id=$1 AND kind='repeat_run' AND classification='unverified' AND range_start >= $2 AND range_end <= $3`, [run.system_id, run.start, run.end]);
+    const flips = ok.slice(1).filter((v, i) => v !== ok[i]).length;
+    if (ok.every(Boolean)) await save(run, run.start, run.end, 'genuine_repeat', log);
+    else if (!ok.some(Boolean)) await save(run, run.start, run.end, 'carried_forward', log);
+    else if (flips === 1) {
+      const i = ok.findIndex((v, k) => k > 0 && v !== ok[k - 1]);
+      const { boundary } = await localizeBoundary(probe, days[i - 1], days[i]);
+      await save(run, run.start, addDays(boundary, -1), ok[0] ? 'genuine_repeat' : 'carried_forward', log);
+      await save(run, boundary, run.end, ok[ok.length - 1] ? 'genuine_repeat' : 'carried_forward', log);
+    } else await save(run, run.start, run.end, 'unverified', log);
+  }
+  return out;
 }
 
 // ---------- jobs
@@ -276,7 +347,7 @@ async function runJob(pool: Pool, id: number, site: SiteRow, systems: SystemRow[
       done++;
       await pool.query('UPDATE solar.sync_jobs SET chunks_done=$2, rows_upserted=$3 WHERE id=$1', [id, done, rows]);
     }
-    if (site.vendor === 'esenz') await flagCarriedForward(pool, systems.map((x) => x.id));
+    if (site.vendor === 'esenz') await markRepeatCandidates(pool, systems.map((x) => x.id));
     if (kind === 'discover') {
       await pool.query(`INSERT INTO solar.vendor_history_bounds(system_id, earliest_date, method, job_id)
         SELECT y.id, (SELECT min(e.energy_date) FROM solar.daily_energy e WHERE e.system_id=y.id AND e.metric=$2 AND e.value IS NOT NULL AND e.quality IN ('good','suspect')), 'eSenz reports-single probe', $3
@@ -305,4 +376,53 @@ export async function retryJob(pool: Pool, id: number, ctx: JobContext) {
   if (!j) throw new HistoryError('UNKNOWN_JOB', 'Unknown job.', 404);
   if (j.status === 'running' || j.status === 'queued') throw new HistoryError('JOB_ACTIVE', 'That job is still active.', 409);
   return createSyncJob(pool, { site: j.site, from: j.from, to: j.to, kind: j.kind }, ctx); // DB-first: only what is still missing is fetched
+}
+
+// ---------- period summaries (one date window for every numerator and denominator)
+export async function getRangeSummary(pool: Pool, siteCodes: string[], from: string, to: string, now = new Date()) {
+  const today = todayIst(now); const { days } = validateRange(from, to, today);
+  if (!siteCodes.length || siteCodes.length > 20) throw new HistoryError('BAD_SITES', 'Select between 1 and 20 locations.');
+  const lc = lastComplete(now); const evalTo = to > lc ? lc : to;
+  const sites = [];
+  for (const code of siteCodes) {
+    const { site, systems } = await getSite(pool, code);
+    const meta = (await pool.query('SELECT id, installed_capacity_wp::float8 AS wp FROM solar.systems WHERE site_id=$1', [site.id])).rows; const siteCap = (await pool.query('SELECT installed_capacity_wp::float8 AS wp FROM solar.sites WHERE id=$1', [site.id])).rows[0]?.wp ?? null;
+    const raw = evalTo >= from ? (await pool.query(`SELECT e.system_id, e.energy_date::text AS date, e.metric, e.value::float8 AS value, e.quality FROM solar.daily_energy e JOIN solar.systems y ON y.id=e.system_id
+        WHERE y.site_id=$1 AND e.energy_date BETWEEN $2 AND $3`, [site.id, from, evalTo])).rows : [];
+    const cov = await getCoverage(pool, site.code, from, to, ESENZ_METRIC, now);
+    if (site.vendor === 'studer') {
+      const s = summarizeStuderPeriod(raw as DailyRow[], from, to, lc);
+      sites.push({ code: site.code, name: site.name, vendor: site.vendor, kind: site.kind, summary: s, coverage: cov.totals, studerCapacity: 'not captured' });
+    } else {
+      const open = (await pool.query(`SELECT count(*)::int n FROM solar.quality_findings f JOIN solar.systems y ON y.id=f.system_id WHERE y.site_id=$1 AND f.kind='capacity_mismatch' AND f.classification='open'`, [site.id])).rows[0].n;
+      const capKwp = siteCap ? siteCap / 1000 : null;
+      const p = summarizePlantPeriod(systems.map((y) => ({ code: y.code, capacityKw: meta.find((m) => Number(m.id) === Number(y.id))?.wp ? meta.find((m) => Number(m.id) === Number(y.id)).wp / 1000 : null, rows: (raw as any[]).filter((r) => Number(r.system_id) === Number(y.id)) })), capKwp, open === 0, from, to, lc);
+      sites.push({ code: site.code, name: site.name, vendor: site.vendor, kind: site.kind, summary: p, coverage: cov.totals, capacityKwp: capKwp, openCapacityFindings: open });
+    }
+  }
+  const studer = sites.filter((s: any) => s.vendor === 'studer');
+  return {
+    from, to, days, evaluatedThrough: evalTo, reportingTimezone: 'Asia/Kolkata', note: to > lc ? `Days after ${lc} are still in progress and are not evaluated.` : null, sites,
+    bess: studer.length ? combineStuder(studer.map((s: any) => s.summary)) : null,
+    plants: (() => { const ps = sites.filter((s: any) => s.vendor === 'esenz'); if (!ps.length) return null; const t = ps.map((s: any) => s.summary.totalKwh).filter((v: any) => v !== null); return { plants: ps.length, totalKwh: t.length ? Math.round(t.reduce((a: number, b: number) => a + b, 0) * 100) / 100 : null }; })(),
+  };
+}
+
+// ---------- integrity findings (unresolved items stay visible; nothing is silently "fixed")
+export async function getIntegrity(pool: Pool) {
+  const f = (await pool.query(`SELECT f.kind, f.classification, f.range_start::text AS "from", f.range_end::text AS "to", f.summary, f.evidence, f.checked_at, s.code AS site, y.code AS system
+      FROM solar.quality_findings f JOIN solar.systems y ON y.id=f.system_id JOIN solar.sites s ON s.id=y.site_id ORDER BY f.kind, s.code, f.range_start`)).rows;
+  const counts: Record<string, Record<string, number>> = {};
+  for (const x of f) { counts[x.kind] ??= {}; counts[x.kind][x.classification] = (counts[x.kind][x.classification] ?? 0) + 1; }
+  const staleDays = (await pool.query(`SELECT s.code AS site, count(*)::int n FROM solar.daily_energy e JOIN solar.systems y ON y.id=e.system_id JOIN solar.sites s ON s.id=y.site_id WHERE e.quality='stale' GROUP BY 1 ORDER BY 1`)).rows;
+  const suspectDays = (await pool.query(`SELECT s.code AS site, count(*)::int n FROM solar.daily_energy e JOIN solar.systems y ON y.id=e.system_id JOIN solar.sites s ON s.id=y.site_id WHERE e.quality='suspect' AND e.value > 0 GROUP BY 1 ORDER BY 1`)).rows;
+  // Live reconciliation of the vendor's own year-to-date counter against the stored daily rows for the same year.
+  const ytd = (await pool.query(`SELECT DISTINCT ON (p.site_id) s.code AS site, p.value::float8 AS snapshot_kwh, p.measured_at FROM solar.plant_telemetry p JOIN solar.sites s ON s.id=p.site_id WHERE p.metric='energy_year' AND p.value IS NOT NULL ORDER BY p.site_id, p.measured_at DESC`)).rows;
+  const recon = [];
+  for (const y of ytd) {
+    const yr = new Date(y.measured_at).toISOString().slice(0, 4); const thru = new Date(new Date(y.measured_at).getTime() + 330 * 60000).toISOString().slice(0, 10);
+    const st = (await pool.query(`SELECT COALESCE(sum(e.value) FILTER (WHERE e.quality IN ('good','suspect')),0)::float8 AS kwh, count(DISTINCT e.energy_date) FILTER (WHERE e.quality IN ('good','suspect'))::int AS days FROM solar.daily_energy e JOIN solar.systems sy ON sy.id=e.system_id JOIN solar.sites si ON si.id=sy.site_id WHERE si.code=$1 AND e.metric=$2 AND e.energy_date BETWEEN $3 AND $4`, [y.site, ESENZ_METRIC, `${yr}-01-01`, addDays(thru, -1)])).rows[0];
+    recon.push({ site: y.site, year: yr, snapshotYtdKwh: Math.round(y.snapshot_kwh), storedDailySumKwh: Math.round(st.kwh), storedDays: st.days, differenceKwh: Math.round(st.kwh - y.snapshot_kwh), capturedThrough: thru, status: 'unreconciled', note: 'Vendor year counter and the sum of stored daily reports are shown side by side; neither is modified.' });
+  }
+  return { findings: f, counts, staleDays, suspectDays, ytdReconciliation: recon };
 }

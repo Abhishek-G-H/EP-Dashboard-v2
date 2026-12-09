@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Pool } from 'pg';
 import { solarPool } from './db.ts';
 import { historyRouter } from './historyApi.ts';
+import { summarizeStuderPeriod } from './periodCore.ts';
 import { classifyInverter, freshness, istDate, addDays } from './status.ts';
 
 const f8 = (col: string) => `${col}::float8`;
@@ -136,13 +137,11 @@ export function solarRouter(pool: Pool = solarPool()): Router {
     const now = new Date();
     const sites = (await pool.query(`SELECT s.id, s.code, s.name, s.vendor, s.kind, ${f8('s.installed_capacity_wp')} AS cap_wp FROM solar.sites s ORDER BY (s.vendor='esenz') DESC, s.code`)).rows;
     const daily = await studerDaily();
-    const periods = (await pool.query(
-      `SELECT s.code AS site, to_char(p.period_start,'YYYY-MM-DD') AS start, to_char(p.period_end,'YYYY-MM-DD') AS "end", p.metric, ${f8('p.value')} AS value, p.unit
-         FROM solar.period_summaries p JOIN solar.systems y ON y.id=p.system_id JOIN solar.sites s ON s.id=y.site_id`)).rows;
     const runs = (await pool.query(`SELECT DISTINCT ON (site_id) site_id, c.source_captured_at FROM (SELECT DISTINCT site_id, run_id FROM (SELECT site_id, run_id FROM solar.plant_telemetry UNION ALL SELECT y.site_id, d.run_id FROM solar.daily_energy d JOIN solar.systems y ON y.id=d.system_id) u) x JOIN solar.collection_runs c ON c.id=x.run_id ORDER BY site_id, c.source_captured_at DESC`)).rows;
     const dq = (await pool.query(`SELECT site_id, rule_code, severity, message FROM solar.data_quality_records q JOIN solar.collection_runs c ON c.id=q.run_id WHERE c.status='succeeded' AND severity <> 'info' ORDER BY site_id, severity DESC`)).rows;
     const plantAll = await latest(pool, 'plant_telemetry', 'site_id');
     const plantBy = byId(plantAll);
+    const studerDates = daily.map((d) => d.date).sort(); const snapTo = studerDates.at(-1) ?? istDate(now); const snapFrom = `${snapTo.slice(0, 7)}-01`;
     return sites.map((s) => {
       const flags = dq.filter((q) => q.site_id === s.id).map((q) => ({ rule: q.rule_code, severity: q.severity, message: q.message }));
       const capturedAt = runs.find((x) => x.site_id === s.id)?.source_captured_at ?? null;
@@ -153,19 +152,18 @@ export function solarRouter(pool: Pool = solarPool()): Router {
           generation: { liveKw: p.power_live?.value ?? null, todayKwh: p.energy_today?.value ?? null, yesterdayKwh: p.energy_yesterday?.value ?? null, monthKwh: p.energy_month?.value ?? null, yearKwh: p.energy_year?.value ?? null },
           consumption: null, externalEnergy: null, solarCoveragePct: null, history: [], flags, status: flags.some((f) => f.severity === 'error') ? 'error' : flags.length ? 'warning' : 'ok' };
       }
+      // Latest-snapshot window = month to date of the newest Studer data day. Every figure below (totals, coverage, present/expected days)
+      // is derived from the SAME window out of daily_energy, so a historical import can never mix windows (regression: "28/1 days present").
       const rows = daily.filter((d) => d.site === s.code);
-      const dates = [...new Set(rows.map((d) => d.date))].sort();
-      const per = periods.filter((p) => p.site === s.code); const pv = (m: string) => per.find((p) => p.metric === m)?.value ?? null;
-      const start = per[0]?.start ?? null, end = per[0]?.end ?? null;
-      const expected = start && end ? Math.round((new Date(end).getTime() - new Date(start).getTime()) / 864e5) + 1 : null;
-      const history = dates.map((date) => { const g = (m: string) => rows.find((d) => d.date === date && d.metric === m); return { date, solarKwh: g('solar_generation')?.value ?? null, consumptionKwh: g('consumption')?.value ?? null, externalKwh: g('external_energy')?.value ?? null, externalSuspect: g('external_energy')?.quality === 'suspect' }; });
+      const sum = summarizeStuderPeriod(rows, snapFrom, snapTo, snapTo);
+      const history = sum.daily.filter((d) => d.generationKwh !== null || d.consumptionKwh !== null || d.externalKwh !== null).map((d) => ({ date: d.date, solarKwh: d.generationKwh, consumptionKwh: d.consumptionKwh, externalKwh: d.externalKwh, externalSuspect: rows.some((x) => x.date === d.date && x.metric === 'external_energy' && x.quality === 'suspect') }));
       const last = history.at(-1);
-      return { code: s.code, name: s.name, vendor: s.vendor, kind: s.kind, capacityKwp: null, capturedAt, lastMeasuredAt: dates.at(-1) ?? null, freshness: null,
-        generation: { latestDay: last ? { date: last.date, kwh: last.solarKwh } : null, periodKwh: pv('period_solar_generation') },
-        consumption: { latestDayKwh: last?.consumptionKwh ?? null, periodKwh: pv('period_consumption') },
-        externalEnergy: { latestDayKwh: last?.externalKwh ?? null, periodKwh: pv('period_external_energy') },
-        solarCoveragePct: pv('period_solar_coverage'), period: { start, end, expectedDays: expected, presentDays: dates.length, missingDays: expected === null ? null : expected - dates.length },
-        history, flags, status: dates.length === 0 ? 'error' : flags.some((f) => f.severity === 'error') ? 'error' : (expected !== null && dates.length < expected) ? 'partial' : flags.length ? 'warning' : 'ok' };
+      return { code: s.code, name: s.name, vendor: s.vendor, kind: s.kind, capacityKwp: null, capturedAt, lastMeasuredAt: rows.map((x) => x.date).sort().at(-1) ?? null, freshness: null,
+        generation: { latestDay: last ? { date: last.date, kwh: last.solarKwh } : null, periodKwh: sum.generationKwh },
+        consumption: { latestDayKwh: last?.consumptionKwh ?? null, periodKwh: sum.consumptionKwh },
+        externalEnergy: { latestDayKwh: last?.externalKwh ?? null, periodKwh: sum.externalKwh },
+        solarCoveragePct: sum.coverage.pct, period: { start: snapFrom, end: snapTo, expectedDays: sum.expectedDays, presentDays: sum.presentDays, missingDays: sum.expectedDays - sum.presentDays },
+        history, flags, status: sum.presentDays === 0 ? 'error' : flags.some((f) => f.severity === 'error') ? 'error' : sum.presentDays < sum.expectedDays ? 'partial' : flags.length ? 'warning' : 'ok' };
     });
   }));
 

@@ -8,6 +8,10 @@ import { InverterView } from './InverterView';
 import { StringView } from './StringView';
 import { QualityView } from './QualityView';
 import { HistoricalView } from './HistoricalView';
+import { SolarFilterProvider, useFilters } from '../../lib/solarFilters';
+import { SharedFilterBar } from './SharedFilterBar';
+import { BessPeriodPanel, FleetPeriod, PlantPeriodPanel, SnapshotLabel, Unavailable, PeriodHeader } from './PeriodPanels';
+import { IntegrityCard } from './IntegrityCard';
 
 type View = 'overview' | 'plants' | 'distributed' | 'history' | 'inverters' | 'strings' | 'quality';
 const TABS: { id: View; label: string; icon: React.ReactNode }[] = [
@@ -21,14 +25,18 @@ const TABS: { id: View; label: string; icon: React.ReactNode }[] = [
 ];
 export interface Nav { go: (v: View, system?: string | null, plant?: string | null) => void; system: string | null; plant: string | null }
 
-export function CommandCentre() {
+export function CommandCentre() { return <SolarFilterProvider><CommandCentreInner /></SolarFilterProvider>; }
+
+function CommandCentreInner() {
+  const { applied, scope } = useFilters(); const period = applied.mode === 'period';
   const [view, setView] = useState<View>('overview');
   const [system, setSystem] = useState<string | null>(null);
   const [plant, setPlant] = useState<string | null>(null);
   const nav: Nav = { go: (v, s = null, p) => { setView(v); setSystem(s); if (p !== undefined) setPlant(p); }, system, plant };
   const plants = useSolar<any>('/plants');
-  const list: any[] = plants.data?.plants ?? [];
-  const selected = plant ?? list[0]?.code ?? null;
+  const all: any[] = plants.data?.plants ?? [];
+  const list = all.filter((p) => scope.length === 0 || scope.includes(p.code)); // the shared location selection scopes the plant pages
+  const selected = list.find((p) => p.code === plant)?.code ?? list[0]?.code ?? null;
   return (
     <div className="space-y-4" data-testid="command-centre">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -42,6 +50,8 @@ export function CommandCentre() {
           ))}
         </nav>
       </div>
+      <SharedFilterBar />
+      {(view === 'plants' || view === 'inverters' || view === 'strings') && list.length === 0 && all.length > 0 && <div className="text-xs text-slate-400 rounded-xl border border-slate-700 px-3 py-2">No solar plant is part of the current location selection. Change the locations in the filter bar.</div>}
       {(view === 'plants' || view === 'inverters' || view === 'strings') && list.length > 0 && (
         <div className="flex flex-wrap items-center gap-2" data-testid="plant-selector">
           <span className="text-[10px] uppercase font-bold text-slate-500">Plant</span>
@@ -49,12 +59,18 @@ export function CommandCentre() {
           {list.map((p) => { const on = view === 'plants' ? selected === p.code : plant === p.code; return (
             <button key={p.code} onClick={() => nav.go(view, null, p.code)} className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${on ? 'bg-amber-500 text-slate-950 border-amber-500' : 'border-slate-700 text-slate-400 hover:text-slate-200'}`}>{p.name}{p.freshness.stale && <span className="ml-1 opacity-70">·stale</span>}</button>); })}
         </div>)}
+      {view === 'overview' && period && <><FleetPeriod /><SnapshotLabel note="Captured values below describe the latest import, not the selected period." /></>}
       {view === 'overview' && <Overview nav={nav} />}
+      {view === 'plants' && selected && period && <><PlantPeriodPanel plant={selected} /><SnapshotLabel note="Latest capture of this plant; operational status is not historical." /></>}
       {view === 'plants' && selected && <React.Fragment key={selected}><PlantView nav={nav} plant={selected.toLowerCase()} /></React.Fragment>}
+      {view === 'distributed' && period && <><BessPeriodPanel /><SnapshotLabel note="Month-to-date of the newest Studer data, one window for every figure." /></>}
       {view === 'distributed' && <DistributedView />}
       {view === 'history' && <HistoricalView />}
+      {view === 'inverters' && period && <><PeriodHeader title="Equipment diagnostics" /><Unavailable what="Historical inverter and equipment diagnostics" why="Only the latest capture of inverter status and power is stored; no inverter history exists for the selected dates." /><SnapshotLabel note="Shown for orientation only. It is NOT data for the selected period." /></>}
       {view === 'inverters' && <InverterView nav={nav} plant={plant?.toLowerCase() ?? null} />}
+      {view === 'strings' && period && <><PeriodHeader title="Strings" /><Unavailable what="Historical string measurements" why="Only the latest capture of string current and voltage is stored; no string history exists for the selected dates." /><SnapshotLabel note="Shown for orientation only. It is NOT data for the selected period." /></>}
       {view === 'strings' && <StringView nav={nav} plant={plant?.toLowerCase() ?? null} />}
+      {view === 'quality' && <IntegrityCard />}
       {view === 'quality' && <QualityView />}
     </div>
   );

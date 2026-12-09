@@ -125,6 +125,6 @@ html[data-theme="light"] ::selection { background: #c7d2fe; color: #0f172a; }
 html[data-theme="light"] .recharts-default-tooltip { background: #fff !important; border-color: #cbd5e1 !important; }
 
 /* Chart tokens (read by Recharts via var()). Series/measurement colours are deliberately NOT themed. */
-:root { --chart-grid:#1e293b; --chart-axis:#64748b; --chart-axisline:#475569; --chart-cap:#334155; --chart-tip-bg:#0f172a; --chart-tip-border:#334155; --chart-tip-text:#e2e8f0; --chart-cursor:rgba(148,163,184,.12); }
-html[data-theme="light"] { --chart-grid:#e2e8f0; --chart-axis:#4b5a6e; --chart-axisline:#94a3b8; --chart-cap:#c3ccd9; --chart-tip-bg:#ffffff; --chart-tip-border:#c3ccd9; --chart-tip-text:#0f172a; --chart-cursor:rgba(15,23,42,.06); }
+:root { --chart-grid:#1e293b; --chart-axis:#64748b; --chart-axisline:#475569; --chart-cap:#334155; --chart-tip-bg:#0f172a; --chart-tip-border:#334155; --chart-tip-text:#e2e8f0; --chart-cursor:rgba(148,163,184,.12); --chart-dot-hollow:#0f172a; }
+html[data-theme="light"] { --chart-grid:#e2e8f0; --chart-axis:#4b5a6e; --chart-axisline:#94a3b8; --chart-cap:#c3ccd9; --chart-tip-bg:#ffffff; --chart-tip-border:#c3ccd9; --chart-tip-text:#0f172a; --chart-cursor:rgba(15,23,42,.06); --chart-dot-hollow:#ffffff; }
 .recharts-legend-item-text { color: var(--chart-axis) !important; }
