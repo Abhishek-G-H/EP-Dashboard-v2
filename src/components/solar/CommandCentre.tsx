@@ -1,18 +1,20 @@
 import React, { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Activity, Cpu, Factory, LayoutDashboard, RefreshCw, ShieldCheck, Sun, Zap } from 'lucide-react';
+import { Activity, Cpu, Factory, History, LayoutDashboard, RefreshCw, ShieldCheck, Sun, Zap } from 'lucide-react';
 import { AgeChip, Card, Chip, ErrorBox, Loading, Missing, Stat, Td, Th, chartTip, fmtDate, fmtTime, nf, useSolar, type Tone } from './ui';
 import { PlantView } from './PlantView';
 import { DistributedView } from './DistributedView';
 import { InverterView } from './InverterView';
 import { StringView } from './StringView';
 import { QualityView } from './QualityView';
+import { HistoricalView } from './HistoricalView';
 
-type View = 'overview' | 'plants' | 'distributed' | 'inverters' | 'strings' | 'quality';
+type View = 'overview' | 'plants' | 'distributed' | 'history' | 'inverters' | 'strings' | 'quality';
 const TABS: { id: View; label: string; icon: React.ReactNode }[] = [
   { id: 'overview', label: 'Fleet overview', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
   { id: 'plants', label: 'Solar plants', icon: <Factory className="w-3.5 h-3.5" /> },
   { id: 'distributed', label: 'BESS Solar', icon: <Zap className="w-3.5 h-3.5" /> },
+  { id: 'history', label: 'Historical', icon: <History className="w-3.5 h-3.5" /> },
   { id: 'inverters', label: 'Equipment diagnostics', icon: <Cpu className="w-3.5 h-3.5" /> },
   { id: 'strings', label: 'Strings', icon: <Activity className="w-3.5 h-3.5" /> },
   { id: 'quality', label: 'Data quality', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
@@ -50,6 +52,7 @@ export function CommandCentre() {
       {view === 'overview' && <Overview nav={nav} />}
       {view === 'plants' && selected && <React.Fragment key={selected}><PlantView nav={nav} plant={selected.toLowerCase()} /></React.Fragment>}
       {view === 'distributed' && <DistributedView />}
+      {view === 'history' && <HistoricalView />}
       {view === 'inverters' && <InverterView nav={nav} plant={plant?.toLowerCase() ?? null} />}
       {view === 'strings' && <StringView nav={nav} plant={plant?.toLowerCase() ?? null} />}
       {view === 'quality' && <QualityView />}

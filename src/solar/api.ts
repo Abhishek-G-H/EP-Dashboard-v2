@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Pool } from 'pg';
 import { solarPool } from './db.ts';
+import { historyRouter } from './historyApi.ts';
 import { classifyInverter, freshness, istDate, addDays } from './status.ts';
 
 const f8 = (col: string) => `${col}::float8`;
@@ -257,5 +258,6 @@ export function solarRouter(pool: Pool = solarPool()): Router {
     return { database: 'ok', mode: 'manual import only; no scheduled polling', serverTime: now.toISOString(), runs: runs.map((x) => ({ ...x, ageMinutes: x.capturedAt ? Math.round((now.getTime() - new Date(x.capturedAt).getTime()) / 60000) : null })),
       summary: { succeeded: runs.filter((x) => x.status === 'succeeded').length, failed: runs.filter((x) => x.status === 'failed').length } };
   }));
+  r.use('/history', historyRouter(pool));
   return r;
 }
