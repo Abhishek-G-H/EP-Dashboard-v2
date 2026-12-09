@@ -7,6 +7,8 @@ import rateLimit from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { extractTableWithMetadata, parseTextFallbackTableSegments } from './src/lib/extractWordTable';
 import { optionalAuth, AuthRequest } from './src/middleware/auth.ts';
+import { issueSessionToken, requireSolarSession } from './src/middleware/solarSession.ts';
+import { solarRouter } from './src/solar/api.ts';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -55,7 +57,7 @@ async function extractDocContentText(buffer: Buffer): Promise<string> {
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || 3000);
 
   // Enable trust proxy so express-rate-limit accurately identifies client IPs behind reverse proxies (nginx/Cloud Run)
   app.set('trust proxy', 1);
@@ -110,6 +112,11 @@ async function startServer() {
   app.use(express.json({ limit: '10mb' }));
 
   // Health check endpoint
+  // Unified solar monitoring API (read-only, database-backed; no vendor credentials or sessions are involved)
+  app.use('/api/solar', requireSolarSession, solarRouter());
+  // Legacy Studer endpoints (vendor login proxy + stored vendor credentials) require a server-issued session
+  app.use(['/api/studer', '/api/admin/studer-credentials', '/api/admin/studer-locations'], requireSolarSession);
+
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
@@ -124,6 +131,7 @@ async function startServer() {
       if (result.success && result.user) {
         return res.json({
           status: 'success',
+          token: issueSessionToken(String(result.user.userid), String(result.user.role)),
           user: {
             id: result.user.id,
             userid: result.user.userid,
@@ -613,7 +621,6 @@ async function startServer() {
       const sessionCookie = await loginStuderPortal(email, password);
       return res.json({
         status: 'success',
-        sessionCookie,
         message: 'Successfully authenticated with Studer Innotec Portal',
       });
     } catch (err: any) {
@@ -868,7 +875,6 @@ async function startServer() {
 
       return res.json({
         status: 'success',
-        sessionCookie: activeCookie,
         data: {
           eAllSolar,
           eAllConsumer,

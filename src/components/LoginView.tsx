@@ -59,7 +59,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
         role: data.user.role,
       };
 
-      localStorage.setItem('pmhbl_auth_user', JSON.stringify(authUser));
+      localStorage.setItem('pmhbl_auth_user', JSON.stringify({ ...authUser, token: data.token }));
       setSuccessMsg(`Authenticated successfully as ${authUser.userid} (${authUser.role})`);
 
       setTimeout(() => {

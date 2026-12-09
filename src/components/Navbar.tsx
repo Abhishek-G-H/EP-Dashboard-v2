@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileSpreadsheet, Download, RefreshCw, Sparkles, Database, Loader2, FileText, ArrowLeftRight, LogOut, UserCheck, Shield, Users, Sun } from 'lucide-react';
+import { Gauge, FileSpreadsheet, Download, RefreshCw, Sparkles, Database, Loader2, FileText, ArrowLeftRight, LogOut, UserCheck, Shield, Users, Sun } from 'lucide-react';
 import { WordTableExtractionResult } from '../types';
 import { User } from 'firebase/auth';
 
@@ -7,8 +7,8 @@ export type UserRole = 'viewer' | 'admin_user' | 'admin';
 
 interface NavbarProps {
   currentResult: WordTableExtractionResult | null;
-  activeTab: 'extractor' | 'db' | 'crud' | 'users' | 'solar';
-  onTabChange: (tab: 'extractor' | 'db' | 'crud' | 'users' | 'solar') => void;
+  activeTab: 'extractor' | 'db' | 'crud' | 'users' | 'solar' | 'command';
+  onTabChange: (tab: 'extractor' | 'db' | 'crud' | 'users' | 'solar' | 'command') => void;
   onLoadSample: () => void;
   onOpenExport: () => void;
   onSaveToDb: () => void;
@@ -79,6 +79,19 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <Sun className="w-3.5 h-3.5 text-amber-300" />
             <span>Solar Data</span>
+          </button>
+
+          {/* Solar Command Centre (Visible to ALL roles) */}
+          <button
+            onClick={() => onTabChange('command')}
+            className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              activeTab === 'command'
+                ? 'bg-amber-500 text-slate-950 font-bold shadow-md'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Gauge className="w-3.5 h-3.5 text-amber-300" />
+            <span>Solar Command Centre</span>
           </button>
 
           {/* Doc Extractor (Visible to admin_user & admin) */}
