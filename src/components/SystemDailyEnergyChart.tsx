@@ -84,7 +84,7 @@ export const SystemDailyEnergyChart: React.FC<SystemDailyEnergyChartProps> = ({
     if (active && payload && payload.length) {
       const dataPoint = payload[0].payload;
       return (
-        <div className="bg-[#2d2f36] border border-slate-700/80 rounded-xl p-3 shadow-2xl text-white text-xs min-w-[190px]">
+        <div className="bg-slate-900 border border-slate-700/80 rounded-xl p-3 shadow-2xl text-slate-100 text-xs min-w-[190px]">
           <div className="text-center font-bold text-slate-300 pb-1.5 border-b border-slate-700/60 mb-2 tracking-wide font-mono">
             {dataPoint.dateLabel}
           </div>
@@ -158,18 +158,18 @@ export const SystemDailyEnergyChart: React.FC<SystemDailyEnergyChartProps> = ({
             barCategoryGap="18%"
             barGap={2}
           >
-            <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.5} vertical={false} />
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
             <XAxis
               dataKey="dateLabel"
-              tick={{ fill: '#94a3b8', fontSize: 11, fontFamily: 'monospace' }}
-              tickLine={{ stroke: '#475569' }}
-              axisLine={{ stroke: '#475569' }}
+              tick={{ fill: 'var(--chart-axis)', fontSize: 11, fontFamily: 'monospace' }}
+              tickLine={{ stroke: 'var(--chart-axisline)' }}
+              axisLine={{ stroke: 'var(--chart-axisline)' }}
               dy={8}
             />
             <YAxis
-              tick={{ fill: '#94a3b8', fontSize: 11, fontFamily: 'monospace' }}
-              tickLine={{ stroke: '#475569' }}
-              axisLine={{ stroke: '#475569' }}
+              tick={{ fill: 'var(--chart-axis)', fontSize: 11, fontFamily: 'monospace' }}
+              tickLine={{ stroke: 'var(--chart-axisline)' }}
+              axisLine={{ stroke: 'var(--chart-axisline)' }}
             />
             <Tooltip content={<CustomTooltip />} />
             <Bar dataKey="grid" name="Grid/genset [kWh]" fill="#00b0ff" radius={[3, 3, 0, 0]} />

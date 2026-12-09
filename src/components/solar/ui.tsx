@@ -66,7 +66,7 @@ export const ErrorBox = ({ error, retry }: { error: string; retry: () => void })
 );
 export const Th = ({ children, right }: { children?: React.ReactNode; right?: boolean }) => <th className={`px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-500 ${right ? 'text-right' : 'text-left'} whitespace-nowrap`}>{children}</th>;
 export const Td = ({ children, right, mono, className = '', title }: { children?: React.ReactNode; right?: boolean; mono?: boolean; className?: string; title?: string }) => <td title={title} className={`px-3 py-2 text-xs text-slate-200 ${right ? 'text-right tabular-nums' : ''} ${mono ? 'font-mono' : ''} ${className}`}>{children}</td>;
-export const chartTip = { contentStyle: { background: '#0f172a', border: '1px solid #334155', borderRadius: 8, fontSize: 11 }, labelStyle: { color: '#94a3b8' }, itemStyle: { color: '#e2e8f0' } };
+export const chartTip = { contentStyle: { background: 'var(--chart-tip-bg)', border: '1px solid var(--chart-tip-border)', borderRadius: 8, fontSize: 11, color: 'var(--chart-tip-text)' }, labelStyle: { color: 'var(--chart-axis)' }, itemStyle: { color: 'var(--chart-tip-text)' }, cursor: { fill: 'var(--chart-cursor)' } };
 export const STATE: Record<string, { label: string; tone: Tone; hint: string }> = {
   producing: { label: 'Producing', tone: 'ok', hint: 'Communicating and reporting power' },
   zero_output: { label: 'Zero output', tone: 'info', hint: 'Communicating and reporting a real 0 kW' },

@@ -31,7 +31,7 @@ export function InverterView({ nav, plant }: { nav: Nav; plant: string | null })
 
       <Card title="Power comparison (kW)" right={<span className="text-[10px] text-slate-500">bar = power now · only inverters with a valid measurement are charted</span>}>
         <div className="h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={charted} margin={{ left: -8, right: 8, top: 8, bottom: 30 }}>
-          <CartesianGrid stroke="#1e293b" vertical={false} /><XAxis dataKey="name" stroke="#64748b" fontSize={9} angle={-50} textAnchor="end" interval={0} height={50} /><YAxis stroke="#64748b" fontSize={10} unit=" kW" width={55} />
+          <CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="name" stroke="var(--chart-axis)" fontSize={9} angle={-50} textAnchor="end" interval={0} height={50} /><YAxis stroke="var(--chart-axis)" fontSize={10} unit=" kW" width={55} />
           <Tooltip {...chartTip} formatter={(v: any, n: any, p: any) => [`${nf(v, 1)} kW (rated ${nf(p.payload.rated, 1)})`, p.payload.name]} />
           <Bar dataKey="power" radius={[2, 2, 0, 0]}>{charted.map((c: any, i: number) => <Cell key={i} fill={c.state === 'producing' ? '#f59e0b' : '#fb923c'} />)}</Bar>
         </BarChart></ResponsiveContainer></div>
@@ -67,7 +67,7 @@ function InverterDetail({ inv, nav }: { inv: any; nav: Nav }) {
     <div className="grid lg:grid-cols-3 gap-4 text-xs">
       <div className="lg:col-span-2 h-44">
         {allNull ? <div className="h-full flex items-center justify-center text-rose-300 border border-dashed border-rose-500/30 rounded-lg text-center px-6">No valid power measurements today — the vendor reports Communication Error, and its zero readings are not stored as zero generation.</div> : (
-          <ResponsiveContainer width="100%" height="100%"><LineChart data={pts} margin={{ left: -8, right: 8, top: 8 }}><CartesianGrid stroke="#1e293b" /><XAxis type="number" dataKey="t" domain={['dataMin', 'dataMax']} tickFormatter={hhmm} stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} unit=" kW" width={50} />
+          <ResponsiveContainer width="100%" height="100%"><LineChart data={pts} margin={{ left: -8, right: 8, top: 8 }}><CartesianGrid stroke="var(--chart-grid)" /><XAxis type="number" dataKey="t" domain={['dataMin', 'dataMax']} tickFormatter={hhmm} stroke="var(--chart-axis)" fontSize={10} /><YAxis stroke="var(--chart-axis)" fontSize={10} unit=" kW" width={50} />
             <Tooltip {...chartTip} labelFormatter={(v) => hhmm(Number(v))} formatter={(v: any) => `${nf(v, 1)} kW`} /><Line dataKey="kw" stroke="#f59e0b" dot={false} strokeWidth={1.8} isAnimationActive={false} /></LineChart></ResponsiveContainer>)}
       </div>
       <div className="space-y-2">

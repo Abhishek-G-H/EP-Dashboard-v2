@@ -12,7 +12,7 @@ type View = 'overview' | 'plants' | 'distributed' | 'inverters' | 'strings' | 'q
 const TABS: { id: View; label: string; icon: React.ReactNode }[] = [
   { id: 'overview', label: 'Fleet overview', icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
   { id: 'plants', label: 'Solar plants', icon: <Factory className="w-3.5 h-3.5" /> },
-  { id: 'distributed', label: 'Distributed solar', icon: <Zap className="w-3.5 h-3.5" /> },
+  { id: 'distributed', label: 'BESS Solar', icon: <Zap className="w-3.5 h-3.5" /> },
   { id: 'inverters', label: 'Equipment diagnostics', icon: <Cpu className="w-3.5 h-3.5" /> },
   { id: 'strings', label: 'Strings', icon: <Activity className="w-3.5 h-3.5" /> },
   { id: 'quality', label: 'Data quality', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
@@ -32,7 +32,7 @@ export function CommandCentre() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-black text-white tracking-tight flex items-center gap-2"><Sun className="w-5 h-5 text-amber-400" />Solar Command Centre</h1>
-          <p className="text-[11px] text-slate-500">Mangalore · Hassan · Devangonthi plants + Studer distributed stations · database-backed · reporting timezone Asia/Kolkata</p>
+          <p className="text-[11px] text-slate-500">Mangalore · Hassan · Devangonthi plants + BESS Solar stations (SV-01–SV-10) · database-backed · reporting timezone Asia/Kolkata</p>
         </div>
         <nav className="flex flex-wrap gap-1 p-1 rounded-xl bg-slate-900/80 border border-slate-800">
           {TABS.map((t) => (
@@ -94,9 +94,9 @@ function Overview({ nav }: { nav: Nav }) {
       <Card title="Plant comparison" className="overflow-hidden">
         <div className="grid lg:grid-cols-5 gap-4">
           <div className="lg:col-span-2 h-56"><ResponsiveContainer width="100%" height="100%"><BarChart data={cmp} margin={{ left: -8, right: 8, top: 8 }}>
-            <CartesianGrid stroke="#1e293b" vertical={false} /><XAxis dataKey="plant" stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} unit=" kW" width={60} />
+            <CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="plant" stroke="var(--chart-axis)" fontSize={10} /><YAxis stroke="var(--chart-axis)" fontSize={10} unit=" kW" width={60} />
             <Tooltip {...chartTip} formatter={(v: any) => (v == null ? 'no data' : `${nf(v, 1)} kW`)} /><Legend wrapperStyle={{ fontSize: 11 }} />
-            <Bar dataKey="capacity" name="Installed (kWp)" fill="#334155" radius={[2, 2, 0, 0]} /><Bar dataKey="live" name="Power now (kW)" fill="#f59e0b" radius={[2, 2, 0, 0]} />
+            <Bar dataKey="capacity" name="Installed (kWp)" fill="var(--chart-cap)" radius={[2, 2, 0, 0]} /><Bar dataKey="live" name="Power now (kW)" fill="#f59e0b" radius={[2, 2, 0, 0]} />
           </BarChart></ResponsiveContainer></div>
           <div className="lg:col-span-3 overflow-x-auto"><table className="w-full min-w-[760px]">
             <thead><tr><Th>Plant</Th><Th right>Capacity kWp</Th><Th right>Live kW</Th><Th right>Today kWh</Th><Th right>Month kWh</Th><Th right>Year kWh</Th><Th right>Availability</Th><Th>Freshness</Th></tr></thead>

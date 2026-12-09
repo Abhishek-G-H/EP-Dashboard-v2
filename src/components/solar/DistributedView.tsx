@@ -4,12 +4,15 @@ import { Card, Chip, ErrorBox, Loading, Missing, Stat, Td, Th, chartTip, fmtDate
 
 const statusTone = (s: string): Tone => (s === 'ok' ? 'ok' : s === 'error' ? 'bad' : 'warn');
 
+import { SolarDashboardView } from '../SolarDashboardView';
+
 export function DistributedView() {
+  const [portal, setPortal] = useState(false);
   const sites = useSolar<any[]>('/sites');
   const ov = useSolar<any>('/overview');
   const [open, setOpen] = useState<string | null>(null);
   if (sites.error) return <ErrorBox error={sites.error} retry={sites.reload} />;
-  if (!sites.data || !ov.data) return <Loading what="distributed solar" />;
+  if (!sites.data || !ov.data) return <Loading what="BESS Solar" />;
   const list = sites.data.filter((s) => s.vendor === 'studer'), st = ov.data.studer;
   return (
     <div className="space-y-4">
@@ -19,7 +22,7 @@ export function DistributedView() {
         <Stat label="Month to date" value={nf(st.monthToDate?.kwh, 1)} unit="kWh" sub={st.monthToDate?.partialStations?.length ? `Partial: ${st.monthToDate.partialStations.length} station(s) have fewer days` : 'All stations complete'} tone={st.monthToDate?.partialStations?.length ? 'warn' : undefined} />
         <Stat label="Capacity" value={<Missing why="Studer capacity is not in the captures" />} sub="Not captured; not estimated" />
       </div>
-      <Card title={`Distributed solar stations SV-01 – SV-${String(list.length).padStart(2, '0')} (${list.length})`} className="overflow-hidden" right={<span className="text-[10px] text-slate-500">Daily energy, not live · click a row for history</span>}>
+      <Card title={`BESS Solar stations SV-01 – SV-${String(list.length).padStart(2, '0')} (${list.length})`} className="overflow-hidden" right={<span className="text-[10px] text-slate-500">Daily energy, not live · click a row for history</span>}>
         <div className="-m-4 overflow-x-auto"><table className="w-full min-w-[900px]">
           <thead className="bg-slate-950/40"><tr><Th>Station</Th><Th right>Generation</Th><Th right>Consumption</Th><Th right>External energy</Th><Th right>Solar coverage</Th><Th>Last data</Th><Th>Quality</Th></tr></thead>
           <tbody className="divide-y divide-slate-800/70">{list.map((s) => (
@@ -36,6 +39,13 @@ export function DistributedView() {
               {open === s.code && <tr><td colSpan={7} className="bg-slate-950/50 px-4 py-3"><StationDetail s={s} /></td></tr>}
             </React.Fragment>))}</tbody></table></div>
       </Card>
+      <div className="rounded-xl border border-slate-800 bg-slate-900/60">
+        <button onClick={() => setPortal(!portal)} className="w-full flex items-center justify-between px-4 py-3 text-left" aria-expanded={portal}>
+          <span><span className="text-xs font-bold uppercase tracking-wider text-slate-300">Studer portal history</span><span className="block text-[11px] text-slate-500">Existing authorized Solar Data module: bounded, user-triggered retrieval, no polling</span></span>
+          <span className="text-[11px] text-slate-400">{portal ? 'Hide' : 'Open'}</span>
+        </button>
+        {portal && <div className="border-t border-slate-800 p-3"><SolarDashboardView /></div>}
+      </div>
     </div>
   );
 }
@@ -52,7 +62,7 @@ function StationDetail({ s }: { s: any }) {
     <div className="grid lg:grid-cols-3 gap-4">
       <div className="lg:col-span-2 h-56">
         <ResponsiveContainer width="100%" height="100%"><BarChart data={rows} margin={{ left: -10, right: 8, top: 8 }}>
-          <CartesianGrid stroke="#1e293b" vertical={false} /><XAxis dataKey="date" tickFormatter={fmtDate} stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} unit=" kWh" width={55} />
+          <CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="date" tickFormatter={fmtDate} stroke="var(--chart-axis)" fontSize={10} /><YAxis stroke="var(--chart-axis)" fontSize={10} unit=" kWh" width={55} />
           <Tooltip {...chartTip} labelFormatter={(d) => fmtDate(String(d))} formatter={(v: any) => (v == null ? 'no data' : `${nf(v, 2)} kWh`)} /><Legend wrapperStyle={{ fontSize: 11 }} />
           <Bar dataKey="solarKwh" name="Solar" fill="#f59e0b" radius={[2, 2, 0, 0]} /><Bar dataKey="consumptionKwh" name="Consumption" fill="#6366f1" radius={[2, 2, 0, 0]} /><Bar dataKey="externalKwh" name="External (grid/genset)" fill="#10b981" radius={[2, 2, 0, 0]} />
         </BarChart></ResponsiveContainer>

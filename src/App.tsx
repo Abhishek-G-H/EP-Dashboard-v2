@@ -10,7 +10,6 @@ import { RawJsonView } from './components/RawJsonView';
 import { DbComparisonView } from './components/DbComparisonView';
 import { DbCrudView } from './components/DbCrudView';
 import { AdminUsersView } from './components/AdminUsersView';
-import { SolarDashboardView } from './components/SolarDashboardView';
 import { CommandCentre } from './components/solar/CommandCentre';
 import { LoginView } from './components/LoginView';
 import { SAMPLE_EARTHING_REPORT } from './lib/sampleData';
@@ -45,7 +44,7 @@ export default function App() {
   const [userRole, setUserRole] = useState<UserRole>('viewer');
   const [roleLoading, setRoleLoading] = useState<boolean>(false);
 
-  const [activeTab, setActiveTab] = useState<'extractor' | 'db' | 'crud' | 'users' | 'solar' | 'command'>('db');
+  const [activeTab, setActiveTab] = useState<'extractor' | 'db' | 'crud' | 'users' | 'command'>('db');
   const [currentResult, setCurrentResult] = useState<WordTableExtractionResult | null>(null);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [isExportOpen, setIsExportOpen] = useState<boolean>(false);
@@ -556,8 +555,6 @@ export default function App() {
         {/* Role-based view guards */}
         {activeTab === 'command' ? (
           <CommandCentre />
-        ) : activeTab === 'solar' ? (
-          <SolarDashboardView />
         ) : activeTab === 'db' ? (
           <DbComparisonView />
         ) : activeTab === 'users' && userRole === 'admin' ? (

@@ -3,6 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Pre-paint theme: runs before first render so there is no flash. Mirrors src/lib/theme.ts.
+      (function () {
+        try {
+          var p = localStorage.getItem('pmhbl_theme'); if (p !== 'light' && p !== 'dark') p = 'system';
+          var r = p === 'system' ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : p;
+          var e = document.documentElement; e.dataset.theme = r; e.dataset.themePref = p; e.style.colorScheme = r;
+        } catch (x) { document.documentElement.dataset.theme = 'dark'; }
+      })();
+    </script>
     <title>My Google AI Studio App</title>
   </head>
   <body>

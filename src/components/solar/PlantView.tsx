@@ -31,9 +31,9 @@ export function PlantView({ nav, plant }: { nav: Nav; plant: string }) {
         <div className="grid lg:grid-cols-5 gap-4">
           <div className="lg:col-span-2 h-60">
             <ResponsiveContainer width="100%" height="100%"><BarChart data={cmp} margin={{ left: -8, right: 8, top: 8 }}>
-              <CartesianGrid stroke="#1e293b" vertical={false} /><XAxis dataKey="system" stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} unit=" kW" width={55} />
+              <CartesianGrid stroke="var(--chart-grid)" vertical={false} /><XAxis dataKey="system" stroke="var(--chart-axis)" fontSize={10} /><YAxis stroke="var(--chart-axis)" fontSize={10} unit=" kW" width={55} />
               <Tooltip {...chartTip} formatter={(v: any) => `${nf(v, 1)} kW`} /><Legend wrapperStyle={{ fontSize: 11 }} />
-              <Bar dataKey="capacity" name="Installed capacity" fill="#334155" radius={[2, 2, 0, 0]} /><Bar dataKey="power" name="Power now" fill="#f59e0b" radius={[2, 2, 0, 0]} />
+              <Bar dataKey="capacity" name="Installed capacity" fill="var(--chart-cap)" radius={[2, 2, 0, 0]} /><Bar dataKey="power" name="Power now" fill="#f59e0b" radius={[2, 2, 0, 0]} />
             </BarChart></ResponsiveContainer>
           </div>
           <div className="lg:col-span-3 overflow-x-auto -mx-4 lg:mx-0">
@@ -54,7 +54,7 @@ export function PlantView({ nav, plant }: { nav: Nav; plant: string }) {
       <Card title="Intraday generation (kW, per system)" right={<span className="text-[10px] text-slate-500">IST · points are plotted at the vendor's own (irregular, 5/10-minute) timestamps</span>}>
         <div className="h-72">
           <ResponsiveContainer width="100%" height="100%"><LineChart margin={{ left: -8, right: 12, top: 8 }}>
-            <CartesianGrid stroke="#1e293b" /><XAxis type="number" dataKey="t" domain={['dataMin', 'dataMax']} tickFormatter={hhmm} stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} unit=" kW" width={55} />
+            <CartesianGrid stroke="var(--chart-grid)" /><XAxis type="number" dataKey="t" domain={['dataMin', 'dataMax']} tickFormatter={hhmm} stroke="var(--chart-axis)" fontSize={10} /><YAxis stroke="var(--chart-axis)" fontSize={10} unit=" kW" width={55} />
             <Tooltip {...chartTip} labelFormatter={(v) => hhmm(Number(v))} formatter={(v: any, n: any) => [`${nf(v, 1)} kW`, n]} /><Legend wrapperStyle={{ fontSize: 11 }} />
             {d.data.intraday.map((s: any, i: number) => <Line key={s.system} name={'Sys ' + shortSys(s.system)} data={s.points.map((p: any) => ({ t: t(p.t), kw: p.kw }))} dataKey="kw" stroke={COLORS[i]} dot={false} strokeWidth={1.8} isAnimationActive={false} connectNulls={false} />)}
           </LineChart></ResponsiveContainer>
@@ -64,10 +64,10 @@ export function PlantView({ nav, plant }: { nav: Nav; plant: string }) {
       <Card title="Irradiance (W/m²) — separate axis, separate unit" right={suspect.length > 0 && <Chip tone="warn">{suspect.length} suspect series</Chip>}>
         <div className="h-60">
           <ResponsiveContainer width="100%" height="100%"><LineChart margin={{ left: -8, right: 12, top: 8 }}>
-            <CartesianGrid stroke="#1e293b" /><XAxis type="number" dataKey="t" domain={['dataMin', 'dataMax']} tickFormatter={hhmm} stroke="#64748b" fontSize={10} /><YAxis stroke="#64748b" fontSize={10} unit=" W/m²" width={70} />
+            <CartesianGrid stroke="var(--chart-grid)" /><XAxis type="number" dataKey="t" domain={['dataMin', 'dataMax']} tickFormatter={hhmm} stroke="var(--chart-axis)" fontSize={10} /><YAxis stroke="var(--chart-axis)" fontSize={10} unit=" W/m²" width={70} />
             <Tooltip {...chartTip} labelFormatter={(v) => hhmm(Number(v))} formatter={(v: any, n: any) => [`${nf(v, 1)} W/m²`, n]} /><Legend wrapperStyle={{ fontSize: 11 }} />
             {real.map((g: any) => <Line key={g.system} name={g.system === 'PLANT_STATION' ? 'Weather station (latest)' : `${'Sys ' + shortSys(g.system)} pyranometer`} data={g.points.map((p: any) => ({ t: t(p.t), w: p.w }))} dataKey="w" stroke="#f59e0b" dot={g.points.length < 3} strokeWidth={2} isAnimationActive={false} />)}
-            {suspect.map((g: any) => <Line key={g.system} name={`${'Sys ' + shortSys(g.system)} (suspect)`} data={g.points.filter((p: any) => p.quality !== 'suspect').map((p: any) => ({ t: t(p.t), w: p.w }))} dataKey="w" stroke="#64748b" strokeDasharray="4 3" dot={false} isAnimationActive={false} />)}
+            {suspect.map((g: any) => <Line key={g.system} name={`${'Sys ' + shortSys(g.system)} (suspect)`} data={g.points.filter((p: any) => p.quality !== 'suspect').map((p: any) => ({ t: t(p.t), w: p.w }))} dataKey="w" stroke="var(--chart-axis)" strokeDasharray="4 3" dot={false} isAnimationActive={false} />)}
           </LineChart></ResponsiveContainer>
         </div>
         <p className="text-[11px] text-amber-300/90 mt-2">{suspect.map((g: any) => shortSys(g.system)).join(', ')} report a constant 119.2 W/m² — flagged suspect and not plotted. Systems without an irradiance series are not plotted.</p>
