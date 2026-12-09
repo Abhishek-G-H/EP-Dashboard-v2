@@ -1,12 +1,13 @@
 // Manual import of captured vendor data into the `solar` schema. Idempotent: re-running adds no rows.
-// Usage: bun scripts/solar-import.ts [--dry-run] [--force] [--samples .local/samples] [--esenz .local/esenz]
+// Usage: bun scripts/solar-import.ts [--dry-run] [--force] [--samples .local/samples] [--esenz .local/esenz] [--plant CODE] [--plants config/solar-plants.json]
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadLocalEnv, solarPool } from '../src/solar/db.ts';
 import { ingestBatch, sha256 } from '../src/solar/ingest.ts';
 import { parseStuderResponse, STUDER_STATIONS } from '../src/solar/adapters/studer.ts';
 import { parseEsenz } from '../src/solar/adapters/esenz.ts';
-import type { NormalizedBatch } from '../src/solar/types.ts';
+import { readEsenzHar } from '../src/solar/har.ts';
+import type { EsenzPlantConfig, NormalizedBatch } from '../src/solar/types.ts';
 
 loadLocalEnv();
 const arg = (k: string, d: string) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -29,14 +30,21 @@ for (const f of fs.readdirSync(samples).filter((x) => /^sv\d{2}-.*\.json$/.test(
 const missing = Object.keys(STUDER_STATIONS).filter((s) => !jobs.some((j) => j.batch.sites[0]?.code === s));
 if (missing.length) console.warn(`No capture for: ${missing.join(', ')}`);
 
-// eSenz: dashboard + graph. No capture timestamp exists in the payload; file mtime is the capture time.
-const dashPath = path.join(esenz, 'megawatt-dashboard-live.json'), graphPath = path.join(esenz, 'megawatt-graph-live.json');
-const dashRaw = fs.readFileSync(dashPath), graphRaw = fs.readFileSync(graphPath);
-jobs.push({
-  label: 'esenz Devangonthi (dashboard+graph)',
-  batch: parseEsenz(JSON.parse(dashRaw.toString('utf8')), JSON.parse(graphRaw.toString('utf8')), 'megawatt-dashboard-live.json + megawatt-graph-live.json', fs.statSync(dashPath).mtime, 'dashboard file mtime (payload has no capture timestamp)'),
-  digest: sha256(dashRaw, graphRaw),
-});
+// eSenz plants: configuration-driven (config/solar-plants.json). Adding a plant needs no code change.
+const plantCfg: { plants: (EsenzPlantConfig & { source: any })[] } = JSON.parse(fs.readFileSync(arg('--plants', 'config/solar-plants.json'), 'utf8'));
+const only = process.argv.includes('--plant') ? arg('--plant', '').toUpperCase() : null;
+for (const p of plantCfg.plants) {
+  if (only && p.code !== only) continue;
+  if (p.source.type === 'har') {
+    const cap = readEsenzHar(path.join(esenz, p.source.file));
+    jobs.push({ label: `esenz ${p.name} (HAR)`, batch: parseEsenz(cap.dashboard, cap.graph, p, p.source.file, cap.capturedAt, cap.basis), digest: cap.digest });
+  } else {
+    const dashPath = path.join(esenz, p.source.dashboard), graphPath = path.join(esenz, p.source.graph);
+    const dashRaw = fs.readFileSync(dashPath), graphRaw = fs.readFileSync(graphPath);
+    // No capture timestamp exists in these payloads; file mtime is the capture time.
+    jobs.push({ label: `esenz ${p.name} (dashboard+graph)`, batch: parseEsenz(JSON.parse(dashRaw.toString('utf8')), JSON.parse(graphRaw.toString('utf8')), p, `${p.source.dashboard} + ${p.source.graph}`, fs.statSync(dashPath).mtime, 'dashboard file mtime (payload has no capture timestamp)'), digest: sha256(dashRaw, graphRaw) });
+  }
+}
 
 if (dry) { for (const j of jobs) console.log(j.label, { daily: j.batch.daily.length, inverter: j.batch.inverter.length, string: j.batch.string.length, quality: j.batch.quality.length }); process.exit(0); }
 

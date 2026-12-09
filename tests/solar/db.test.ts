@@ -66,15 +66,15 @@ describe.skipIf(!haveFixtures)('solar schema, ingestion and API (throwaway datab
     const { json: o } = await get('/overview');
     expect(o.capacity.knownKwp).toBe(1515.2); expect(o.monitoredLocations).toBe(11); expect(o.equipment).toMatchObject({ inverters: 22, strings: 233 });
     expect(o.studer).toMatchObject({ latestDataDate: '2026-12-08', stationsReporting: 10 }); expect(o.studer.monthToDate.partialStations).toEqual([{ site: 'SV-04', days: 4 }]);
-    expect(o.combinedYesterday.date).toBe('2026-12-08'); expect(o.combinedYesterday.kwh).toBeCloseTo(o.devangonthi.yesterday.kwh + o.studer.latestDay.kwh, 1);
-    expect(o.devangonthi.monthToDate.quality).toBe('suspect'); expect(o.studer.yearToDate).toBeNull();
-    expect(o.communication).toMatchObject({ inverters: 22, commFailure: 2, communicating: 20 });
+    const dg = o.plants.find((p: any) => p.code === 'DEVANGONTHI'); expect(o.generation.yesterday.period).toBe('2026-12-08'); expect(o.generation.yesterday.included.map((i: any) => i.code).sort()).toEqual(['DEVANGONTHI', 'STUDER']); expect(o.generation.yesterday.kwh).toBeCloseTo(dg.yesterday.kwh + o.studer.latestDay.kwh, 1);
+    expect(dg.month.quality).toBe('suspect'); expect(o.generation.month.excluded.find((e: any) => e.code === 'DEVANGONTHI').reason).toMatch(/suspect/); expect(o.studer.yearToDate).toBeNull();
+    expect(o.communication).toMatchObject({ inverters: 22, commFailure: 2, reporting: 20 });
   });
   test('API: ten Studer stations and Devangonthi with six systems', async () => {
     const { json: sites } = await get('/sites'); expect(sites).toHaveLength(11);
     expect(sites.filter((s: any) => s.vendor === 'studer').map((s: any) => s.code)).toEqual(['SV-01', 'SV-02', 'SV-03', 'SV-04', 'SV-05', 'SV-06', 'SV-07', 'SV-08', 'SV-09', 'SV-10']);
     expect(sites.find((s: any) => s.code === 'SV-04')).toMatchObject({ status: 'partial', period: { presentDays: 4, expectedDays: 8, missingDays: 4 } });
-    const { json: d } = await get('/devangonthi'); expect(d.systems).toHaveLength(6);
+    const { json: d } = await get('/plants/devangonthi'); expect(d.systems).toHaveLength(6);
     expect(d.systems.reduce((a: number, s: any) => a + s.capacityKw, 0)).toBeCloseTo(1495.4, 1);
   });
   test('API: inverter states, strings, and quality', async () => {
@@ -85,7 +85,7 @@ describe.skipIf(!haveFixtures)('solar schema, ingestion and API (throwaway datab
     const { json: q } = await get('/quality'); expect(q.faults.every((f: any) => f.confirmation === 'unconfirmed')).toBe(true);
   });
   test('API: no credential, cookie or vendor key can appear in any response', async () => {
-    for (const p of ['/overview', '/sites', '/devangonthi', '/inverters', '/strings', '/quality', '/health']) {
+    for (const p of ['/overview', '/sites', '/plants', '/plants/devangonthi', '/inverters', '/strings', '/quality', '/health']) {
       const { text } = await get(p); expect(text).not.toMatch(/cookie|ASPXAUTH|ARRAffinity|SessionId|IDENTIFIER|M_KEY|122piesdevanagunthi|password|secret|token/i);
     }
   });

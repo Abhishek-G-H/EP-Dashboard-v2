@@ -65,3 +65,12 @@ export function num(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 export const round = (n: number, dp = 6) => Math.round(n * 10 ** dp) / 10 ** dp;
+
+/** One eSenz plant. Registering a new plant means adding an entry to config/solar-plants.json; no adapter change. */
+export interface EsenzPlantConfig {
+  /** Site code, e.g. DEVANGONTHI. Unique across the fleet. */
+  code: string;
+  name: string;
+  /** Prefix for system codes (`<prefix>-<vendor system id>`); must be unique per plant so system codes never collide. */
+  systemPrefix: string;
+}

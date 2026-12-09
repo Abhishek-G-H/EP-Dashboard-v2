@@ -28,7 +28,10 @@ export async function syncRegistry(c: PoolClient, b: NormalizedBatch): Promise<R
          installed_capacity_wp = COALESCE(EXCLUDED.installed_capacity_wp, solar.systems.installed_capacity_wp),
          capacity_source = COALESCE(EXCLUDED.capacity_source, solar.systems.capacity_source),
          commissioned_on = COALESCE(EXCLUDED.commissioned_on, solar.systems.commissioned_on)
+       WHERE solar.systems.site_id = EXCLUDED.site_id
        RETURNING id`, [ids.sites.get(s.siteCode), s.code, s.name, s.vendorSystemRef, s.capacityWp, s.capacitySource, s.commissionedOn, s.attributes]);
+    // Plant isolation: a system code that already belongs to another site must never be overwritten.
+    if (!r.rows.length) throw new Error(`System code ${s.code} already belongs to a different site; refusing to merge plants`);
     ids.systems.set(s.code, r.rows[0].id);
   }
   // Devices in bulk (233 strings + 22 inverters): one statement per 500 rows.

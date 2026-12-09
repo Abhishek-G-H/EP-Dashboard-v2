@@ -1,19 +1,19 @@
 import React, { useState } from 'react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Bar, BarChart, Cell } from 'recharts';
-import { Card, Chip, ErrorBox, Loading, Missing, STATE, Td, Th, chartTip, fmtTime, hhmm, nf, useSolar } from './ui';
+import { Card, Chip, ErrorBox, Loading, Missing, STATE, Td, Th, chartTip, fmtTime, hhmm, nf, useSolar, shortSys } from './ui';
 import type { Nav } from './CommandCentre';
 
-export function InverterView({ nav }: { nav: Nav }) {
+export function InverterView({ nav, plant }: { nav: Nav; plant: string | null }) {
   const [state, setState] = useState<string>('all');
   const [open, setOpen] = useState<number | null>(null);
-  const all = useSolar<any>('/inverters');
+  const all = useSolar<any>(plant ? `/inverters?plant=${plant}` : '/inverters');
   if (all.error) return <ErrorBox error={all.error} retry={all.reload} />;
   if (!all.data) return <Loading what="inverters" />;
   const sys = nav.system;
   const systems = [...new Set<string>(all.data.inverters.map((i: any) => i.system))];
   const list = all.data.inverters.filter((i: any) => (!sys || i.system === sys) && (state === 'all' || i.state === state));
-  const charted = list.filter((i: any) => i.powerKw !== null).map((i: any) => ({ name: `${i.system.replace('DEV-', '')}·${i.name}`, power: i.powerKw, rated: i.ratedKw, state: i.state }));
+  const charted = list.filter((i: any) => i.powerKw !== null).map((i: any) => ({ name: `${shortSys(i.system)}·${i.name}`, power: i.powerKw, rated: i.ratedKw, state: i.state }));
   const excluded = list.filter((i: any) => i.powerKw === null);
   const sm = all.data.summary;
 
@@ -21,9 +21,9 @@ export function InverterView({ nav }: { nav: Nav }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <select value={sys ?? ''} onChange={(e) => nav.go('inverters', e.target.value || null)} className="bg-slate-900 border border-slate-700 text-xs text-white rounded-lg px-2 py-1.5">
-          <option value="">All systems</option>{systems.map((s) => <option key={s} value={s}>{s.replace('DEV-', 'System ')}</option>)}
+          <option value="">All systems</option>{systems.map((s) => <option key={s} value={s}>{('System ' + shortSys(s))}</option>)}
         </select>
-        {(['all', 'producing', 'comm_failure', 'vendor_alarm', 'unrecognized_status', 'zero_output', 'missing'] as const).map((k) => (
+        {(['all', 'producing', 'stale', 'comm_failure', 'vendor_alarm', 'unrecognized_status', 'zero_output', 'missing'] as const).map((k) => (
           <button key={k} onClick={() => setState(k)} className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${state === k ? 'bg-amber-500 text-slate-950 border-amber-500' : 'border-slate-700 text-slate-400 hover:text-slate-200'}`}>
             {k === 'all' ? `All ${sm.total}` : `${STATE[k].label} ${sm[k]}`}</button>))}
         <Chip tone="ok" title={sm.note}>Confirmed faults: {sm.confirmedFaults}</Chip>
@@ -35,16 +35,16 @@ export function InverterView({ nav }: { nav: Nav }) {
           <Tooltip {...chartTip} formatter={(v: any, n: any, p: any) => [`${nf(v, 1)} kW (rated ${nf(p.payload.rated, 1)})`, p.payload.name]} />
           <Bar dataKey="power" radius={[2, 2, 0, 0]}>{charted.map((c: any, i: number) => <Cell key={i} fill={c.state === 'producing' ? '#f59e0b' : '#fb923c'} />)}</Bar>
         </BarChart></ResponsiveContainer></div>
-        {excluded.length > 0 && <p className="text-[11px] text-rose-300 mt-1">Not charted (no valid measurement, not zero): {excluded.map((e: any) => `${e.system.replace('DEV-', '')}·${e.name}`).join(', ')}</p>}
+        {excluded.length > 0 && <p className="text-[11px] text-rose-300 mt-1">Not charted (no valid measurement, not zero): {excluded.map((e: any) => `${shortSys(e.system)}·${e.name}`).join(', ')}</p>}
       </Card>
 
       <Card title={`Inverter inventory (${list.length})`} className="overflow-hidden">
         <div className="-m-4 overflow-x-auto"><table className="w-full min-w-[980px]">
-          <thead className="bg-slate-950/40"><tr><Th>System</Th><Th>Inverter</Th><Th right>Rated kW</Th><Th right>Power kW</Th><Th>Utilisation</Th><Th right>Today kWh</Th><Th>Measured</Th><Th>State</Th><Th>Vendor status</Th></tr></thead>
+          <thead className="bg-slate-950/40"><tr><Th>Plant</Th><Th>System</Th><Th>Inverter</Th><Th right>Rated kW</Th><Th right>Power kW</Th><Th>Utilisation</Th><Th right>Today kWh</Th><Th>Measured</Th><Th>State</Th><Th>Vendor status</Th></tr></thead>
           <tbody className="divide-y divide-slate-800/70">{list.map((i: any) => (
             <React.Fragment key={i.id}>
               <tr onClick={() => setOpen(open === i.id ? null : i.id)} className="hover:bg-slate-800/40 cursor-pointer">
-                <Td>{i.system.replace('DEV-', '')}</Td><Td><b className="text-white">{i.name}</b><div className="text-[10px] text-slate-500">id {i.ref}</div></Td><Td right>{nf(i.ratedKw, 1)}</Td>
+                <Td>{i.plant}</Td><Td>{shortSys(i.system)}</Td><Td><b className="text-white">{i.name}</b><div className="text-[10px] text-slate-500">id {i.ref}</div></Td><Td right>{nf(i.ratedKw, 1)}</Td>
                 <Td right>{i.powerKw === null ? <Missing why={i.state === 'comm_failure' ? 'Not communicating: vendor zero is not a measurement' : undefined} /> : <b>{nf(i.powerKw, 1)}</b>}</Td>
                 <Td>{i.utilizationPct === null ? <span className="inline-block w-24 h-1.5 rounded bg-[repeating-linear-gradient(45deg,#334155,#334155_3px,#1e293b_3px,#1e293b_6px)]" title="no measurement" /> : <div className="flex items-center gap-2"><div className="w-20 h-1.5 rounded bg-slate-800"><div className="h-1.5 rounded bg-amber-500" style={{ width: `${Math.min(100, i.utilizationPct)}%` }} /></div><span className="tabular-nums">{nf(i.utilizationPct, 0)}%</span></div>}</Td>
                 <Td right>{i.todayKwh === null ? <Missing /> : nf(i.todayKwh, 1)}</Td>
@@ -52,7 +52,7 @@ export function InverterView({ nav }: { nav: Nav }) {
                 <Td><Chip tone={STATE[i.state].tone} title={STATE[i.state].hint}>{STATE[i.state].label}</Chip></Td>
                 <Td className="text-slate-400 max-w-[220px] truncate">{i.statusText || <span className="text-slate-600">none</span>}</Td>
               </tr>
-              {open === i.id && <tr><td colSpan={9} className="bg-slate-950/50 px-4 py-3"><InverterDetail inv={i} nav={nav} /></td></tr>}
+              {open === i.id && <tr><td colSpan={10} className="bg-slate-950/50 px-4 py-3"><InverterDetail inv={i} nav={nav} /></td></tr>}
             </React.Fragment>))}</tbody></table></div>
       </Card>
     </div>
@@ -74,7 +74,7 @@ function InverterDetail({ inv, nav }: { inv: any; nav: Nav }) {
         <div><span className="text-slate-500">Available measurements: </span>{inv.availableMeasurements.join(', ') || 'none'}</div>
         <div><span className="text-slate-500">Not reported by the vendor: </span><span className="text-slate-400">{inv.unavailableMeasurements.join(', ')}</span></div>
         {inv.vendorEvents.map((e: any, k: number) => <div key={k} className="flex items-start gap-1.5"><Chip tone="warn">{e.confirmation}</Chip><span className="text-slate-300">{e.type.replace('_', ' ')}{e.code && ` ${e.code}`}: {e.message}</span></div>)}
-        <button onClick={() => nav.go('strings', inv.system)} className="text-amber-400 hover:text-amber-300">View {inv.system.replace('DEV-', 'system ')} strings →</button>
+        <button onClick={() => nav.go('strings', inv.system)} className="text-amber-400 hover:text-amber-300">View {('system ' + shortSys(inv.system))} strings →</button>
       </div>
     </div>
   );

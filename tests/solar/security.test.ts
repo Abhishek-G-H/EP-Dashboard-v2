@@ -31,7 +31,7 @@ describe('session tokens', () => {
 
 describe('/api/solar/* authentication', () => {
   const app = express(); app.use('/api/solar', requireSolarSession, solarRouter(dummyPool));
-  const routes = ['/overview', '/sites', '/devangonthi', '/inverters', '/inverters/1/series', '/strings', '/quality', '/health'];
+  const routes = ['/overview', '/sites', '/devangonthi', '/plants', '/plants/hassan', '/plants/mangalore', '/inverters?plant=hassan', '/strings?plant=hassan', '/quality?plant=mangalore', '/inverters', '/inverters/1/series', '/strings', '/quality', '/health'];
 
   test('every solar route is rejected with 401 without a token, and the DB is never reached', async () => {
     const { base, close } = await serve(app);

@@ -1,5 +1,5 @@
 /** Operational-state classification. Pure functions so the distinctions the UI promises are unit-testable. */
-export type EquipmentState = 'producing' | 'zero_output' | 'missing' | 'comm_failure' | 'vendor_alarm' | 'unrecognized_status';
+export type EquipmentState = 'producing' | 'zero_output' | 'missing' | 'comm_failure' | 'stale' | 'vendor_alarm' | 'unrecognized_status';
 
 export interface InverterFacts {
   powerKw: number | null;           // NULL when the vendor value is not a valid measurement
@@ -13,10 +13,12 @@ export interface InverterFacts {
  * zero_output  = communicating and reporting a real 0 kW.
  * missing      = no valid measurement and no explanation.
  * comm_failure = vendor says the device is not communicating (its zeros are NOT measurements).
+ * stale        = the system last reported long before the capture; its readings are historical, not current.
  * vendor_alarm / unrecognized_status = vendor-reported; never promoted to a confirmed fault by software.
  */
 export function classifyInverter(f: InverterFacts): EquipmentState {
   if (f.powerQuality === 'comm_error' || /communication/i.test(f.statusText ?? '')) return 'comm_failure';
+  if (f.powerQuality === 'stale') return 'stale';
   if (f.hasAlarm) return 'vendor_alarm';
   if (f.hasUnrecognized) return 'unrecognized_status';
   if (f.powerKw === null) return 'missing';

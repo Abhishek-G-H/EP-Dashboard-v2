@@ -16,5 +16,5 @@ export const studerBatches = () => studerFiles().map((f) => {
 });
 export const summary = () => read(path.join(samples, 'station-summary.json')) as { station: string; solar: number; load: number; external: number; coverage: number }[];
 export const CAPTURED = new Date('2026-12-09T06:35:30Z');
-export const esenzBatch = () => parseEsenz(read(path.join(esenzDir, 'megawatt-dashboard-live.json')), read(path.join(esenzDir, 'megawatt-graph-live.json')), 'fixture', CAPTURED, 'test');
+export const esenzBatch = () => parseEsenz(read(path.join(esenzDir, 'megawatt-dashboard-live.json')), read(path.join(esenzDir, 'megawatt-graph-live.json')), { code: 'DEVANGONTHI', name: 'Devangonthi', systemPrefix: 'DEV' }, 'fixture', CAPTURED, 'test');
 export const esenzRaw = () => [fs.readFileSync(path.join(esenzDir, 'megawatt-dashboard-live.json')), fs.readFileSync(path.join(esenzDir, 'megawatt-graph-live.json'))];

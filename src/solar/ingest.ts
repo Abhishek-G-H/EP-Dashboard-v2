@@ -65,7 +65,7 @@ export async function ingestBatch(pool: Pool, b: NormalizedBatch, digest: string
       'COALESCE(device_id, 0), COALESCE(system_id, 0), event_type, vendor_code, first_observed_at', ['message', 'last_observed_at', 'run_id']);
     counts.registry = { seen: b.sites.length + b.systems.length + b.devices.length, unique: b.sites.length + b.systems.length + b.devices.length };
 
-    await c.query(`UPDATE solar.collection_runs SET status='succeeded', finished_at=now(), records_seen=$2 WHERE id=$1`, [runId, JSON.stringify(counts)]);
+    await c.query(`UPDATE solar.collection_runs SET status='succeeded', error=NULL, finished_at=now(), records_seen=$2 WHERE id=$1`, [runId, JSON.stringify(counts)]);
     await c.query('COMMIT');
     return { runId, skipped: false, counts };
   } catch (e: any) {

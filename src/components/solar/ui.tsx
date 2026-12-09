@@ -21,6 +21,9 @@ export function useSolar<T = any>(path: string | null) {
   return { data, error, loading, reload: load };
 }
 
+/** Vendor system id without its plant prefix (DEV-1816 -> 1816). Studer codes such as SV-05-SYS are left alone. */
+export const shortSys = (c: string) => c.replace(/^[A-Z]{3}-(?=\d)/, '');
+
 // ---------- formatting (reporting timezone: Asia/Kolkata)
 export const nf = (n: number | null | undefined, dp = 1) => (n == null ? '—' : n.toLocaleString('en-IN', { minimumFractionDigits: dp, maximumFractionDigits: dp }));
 export const fmtTime = (t: string | null | undefined) => (t ? new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST' : '—');
@@ -68,6 +71,7 @@ export const STATE: Record<string, { label: string; tone: Tone; hint: string }> 
   producing: { label: 'Producing', tone: 'ok', hint: 'Communicating and reporting power' },
   zero_output: { label: 'Zero output', tone: 'info', hint: 'Communicating and reporting a real 0 kW' },
   missing: { label: 'No measurement', tone: 'mute', hint: 'No valid measurement and no vendor explanation' },
+  stale: { label: 'Stale', tone: 'warn', hint: 'The system last reported long before the capture; readings are historical, not current' },
   comm_failure: { label: 'Comm failure', tone: 'bad', hint: 'Vendor reports the device is not communicating; its zeros are not measurements' },
   vendor_alarm: { label: 'Vendor alarm', tone: 'warn', hint: 'Alarm reported by the vendor; not confirmed by an engineer' },
   unrecognized_status: { label: 'Unrecognised status', tone: 'warn', hint: 'Vendor status code with no documented meaning in the capture' },
